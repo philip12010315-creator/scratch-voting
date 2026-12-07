@@ -104,29 +104,51 @@ function reportRows(c,d){
  return [['班級','座號','姓名（若有）','作品名稱','原始票數','人氣獎','SB3檔名'],...orderRank(d.list).map((w,i)=>[c,w.id,w.student,w.title,w.votes,(d.conf.popularConfirmed===true&&(d.conf.popular||[]).includes(w.id))?'人氣獎':'',fileName(c,w.id)])];
 }
 function verifyFinal(d){
- if(d.conf.open||d.list.length!==10||d.conf.popularConfirmed!==true||!Array.isArray(d.conf.popular)||d.conf.popular.length!==2||new Set(d.conf.popular).size!==2||d.conf.popular.some(id=>!d.list.some(w=>w.id===id)))throw Error('請先截止投票、備妥10件作品並確認兩名人氣獎');
+ if(d.conf.resetting||d.conf.open||d.list.length!==10||d.conf.popularConfirmed!==true||!Array.isArray(d.conf.popular)||d.conf.popular.length!==2||new Set(d.conf.popular).size!==2||d.conf.popular.some(id=>!d.list.some(w=>w.id===id)))throw Error('請先截止投票、備妥10件作品並確認兩名人氣獎');
 
 }
 let adminView=0,adminBusy=false;
 async function showAdmin(c){
  const view=++adminView;
- $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.3');
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.4');
  const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
  for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
  const d=await freshClass(c);if(view!==adminView)return;
- const {conf,list,ballots}=d;const locked=conf.open||conf.everOpened===true||ballots.length>0||conf.popularConfirmed===true;
+ const {conf,list,ballots}=d;const locked=conf.resetting||conf.open||conf.everOpened===true||ballots.length>0||conf.popularConfirmed===true;
  const task=fn=>async()=>{if(adminBusy)throw Error('作業進行中，請勿重複操作');adminBusy=true;try{await fn();}finally{adminBusy=false;}};
  const r=panel(c+' 班｜投票管理');
  r.append(el('p','候選 '+list.length+'/10　｜　已投票 '+ballots.length+' 人　｜　'+(conf.open?'開放中':'已關閉')));
  r.append(el('p','學生資格：@student.tsps.tp.edu.tw；無需名冊。'));
  r.append(btn(conf.open?'截止投票':'開放投票',task(async()=>{
   const now=await freshClass(c);
+  if(now.conf.resetting)throw Error('重置尚未完成，請先重新執行重置');
   if(!now.conf.open&&now.list.length!==10)throw Error('須先備妥10件作品');
   if(!now.conf.open&&now.conf.popularConfirmed)throw Error('人氣獎已確認，不可重新開放');
   if(!now.conf.open){for(const other of classes)if(other!==c&&(await config(other)).open)throw Error(other+'班仍開放投票，請先截止');}
   if(!confirm(now.conf.open?'確認截止投票？':'確認開放本班投票？開放後作品將鎖定。'))return;
   await setDoc(ref('classes',c),{open:!now.conf.open,everOpened:true},{merge:true});await showAdmin(c);
- }),true));$('app').append(r);
+ }),true));
+ const reset=btn('重置本班投票',task(async()=>{
+  const now=await config(c);
+  if(now.open)throw Error('請先截止本班投票');
+  if(prompt('警告：將永久清除 '+c+' 班全部選票、投票資格紀錄及人氣獎，保留作品。請輸入班級 '+c+' 確認')!==c)return;
+  // Mark reset in progress before deleting anything. A failed reset can be retried.
+  await setDoc(ref('classes',c),{open:false,resetting:true},{merge:true});
+  const receipts=await getDocs(collection(db,'receipts'));
+  const ballots=await getDocs(collection(db,'classes',c,'ballots'));
+  const targets=[...receipts.docs.filter(x=>x.data().classId===c),...ballots.docs];
+  for(let i=0;i<targets.length;i+=400){
+   const batch=writeBatch(db);targets.slice(i,i+400).forEach(x=>batch.delete(x.ref));await batch.commit();
+  }
+  const remainingReceipts=await getDocs(collection(db,'receipts'));
+  const remainingBallots=await getDocs(collection(db,'classes',c,'ballots'));
+  if(remainingBallots.size||remainingReceipts.docs.some(x=>x.data().classId===c))throw Error('重置尚未完成，請再次執行');
+  await setDoc(ref('classes',c),{open:false,resetting:false,everOpened:false,popularConfirmed:false,popular:[],top:[]},{merge:true});
+  alert(c+'班投票已歸零，作品保留，學生可於再次開放後重新投票。');await showAdmin(c);
+ }));
+ reset.style.background='#a62c36';r.append(reset,el('p','重置只影響目前班級；須先截止，並輸入班級確認。正式選票無法復原。'));
+ if(conf.resetting)r.append(el('p','重置未完成，請再次執行重置。'));
+ $('app').append(r);
  const u=panel('批次上傳及替換入選作品');
  u.append(el('p','可直接選擇 ZIP 壓縮檔或1～10件 SB3，合計最多10件作品。ZIP可包含資料夾，其他檔案會忽略。系統嘗試從檔名辨識座號，只須核對班級、座號及作品名稱，不必輸入初評分數或名次。每件上限3MB；開放投票後不得替換。'));
  const file=input(u,'選擇 ZIP 或 SB3 檔案','file');file.accept='.zip,.sb3';file.multiple=true;file.disabled=locked;
@@ -145,7 +167,7 @@ async function showAdmin(c){
  u.append(btn('確認批次上傳',task(async()=>{
   if(extracting)throw Error('正在解壓縮，請稍後再確認');if(!edits.length)throw Error('請先選取檔案');
   const now=await freshClass(c);
-  if(now.conf.open||now.conf.everOpened||now.conf.popularConfirmed||now.ballots.length)throw Error('投票已開始，作品鎖定');
+  if(now.conf.resetting||now.conf.open||now.conf.everOpened||now.conf.popularConfirmed||now.ballots.length)throw Error('投票已開始，作品鎖定');
   const parsed=[];
   for(const x of edits){
    const id=x.seat.value.trim().padStart(2,'0');
@@ -162,7 +184,7 @@ async function showAdmin(c){
   let done=0;
   for(const x of parsed){
    status.textContent='正在上傳 '+(done+1)+' / '+parsed.length+'：'+x.id;
-   const latest=await config(c);if(latest.open||latest.everOpened||latest.popularConfirmed)throw Error('投票已開放，停止上傳；已完成 '+done+' 件');
+   const latest=await config(c);if(latest.resetting||latest.open||latest.everOpened||latest.popularConfirmed)throw Error('投票已開放，停止上傳；已完成 '+done+' 件');
    const batch=writeBatch(db),old=await getDocs(collection(db,'classes',c,'works',x.id,'chunks'));
    const n=Math.ceil(x.base64.length/600000);
    old.docs.filter(doc=>Number(doc.id)>=n||!/^\d+$/.test(doc.id)).forEach(doc=>batch.delete(doc.ref));
@@ -181,7 +203,7 @@ async function showAdmin(c){
   const td=el('td');td.append(btn('預覽',()=>play(c,w.id),true),btn('下載SB3',task(async()=>download(new Blob([await bytesFor(c,w.id)],{type:'application/octet-stream'}),fileName(c,w.id))),true));
   if(!locked)td.append(btn('刪除',task(async()=>{
    if(!confirm('刪除 '+w.id+' 號作品？'))return;
-   const now=await freshClass(c);if(now.conf.open||now.conf.everOpened||now.ballots.length||now.conf.popularConfirmed)throw Error('作品已鎖定');
+   const now=await freshClass(c);if(now.conf.resetting||now.conf.open||now.conf.everOpened||now.ballots.length||now.conf.popularConfirmed)throw Error('作品已鎖定');
    const chunks=await getDocs(collection(db,'classes',c,'works',w.id,'chunks')),batch=writeBatch(db);
    chunks.docs.forEach(x=>batch.delete(x.ref));batch.delete(ref('classes',c,'works',w.id));batch.delete(ref('classes',c,'scores',w.id));await batch.commit();await showAdmin(c);
   }),true));
@@ -196,7 +218,7 @@ async function showAdmin(c){
  award.append(el('p',tie?'人氣獎名額出現同票，請參考聊天室初評紀錄，手動確認兩名。':'依票數提出建議；同票由教師參考聊天室初評紀錄確認。'));
  award.append(btn('確認兩名人氣獎',task(async()=>{
   const now=await freshClass(c),ids=selectors.map(x=>x.value);
-  if(now.conf.open||now.list.length!==10||!now.ballots.length||ids.some(id=>!now.list.some(w=>w.id===id))||new Set(ids).size!==2)throw Error('請先截止投票、有有效選票並選出兩名不同作品');
+  if(now.conf.resetting||now.conf.open||now.list.length!==10||!now.ballots.length||ids.some(id=>!now.list.some(w=>w.id===id))||new Set(ids).size!==2)throw Error('請先截止投票、有有效選票並選出兩名不同作品');
   const picked=now.list.filter(w=>ids.includes(w.id)),others=now.list.filter(w=>!ids.includes(w.id));
   if(picked.some(w=>others.some(o=>o.votes>w.votes)))throw Error('不可略過得票較高的作品');
   if(!confirm('確認人氣獎：'+ids.join('、')+'號？'))return;
