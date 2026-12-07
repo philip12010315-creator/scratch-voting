@@ -12,7 +12,9 @@ service cloud.firestore {
   match /receipts/{email}{
    allow get: if school() && request.auth.token.email.lower()==email;
    allow create: if school() && request.auth.token.email.lower()==email && request.resource.data.keys().hasOnly(['classId','choice']) && request.resource.data.classId is string && request.resource.data.choice is string && eligible(request.resource.data.classId,request.resource.data.choice) && !exists(ballot(request.resource.data.classId)) && getAfter(ballot(request.resource.data.classId)).data.choice == request.resource.data.choice;
-   allow update,delete,list: if false;
+   allow update: if false;
+   allow list: if admin();
+   allow delete: if admin() && valid(resource.data.classId) && get(/databases/$(database)/documents/classes/$(resource.data.classId)).data.open == false && get(/databases/$(database)/documents/classes/$(resource.data.classId)).data.resetting == true;
   }
   match /classes/{c}{
    allow read: if admin() || (school() && valid(c));
@@ -27,7 +29,8 @@ service cloud.firestore {
     allow get: if admin() || (school() && request.auth.uid==uid);
     allow list: if admin();
     allow create: if school() && request.auth.uid==uid && request.resource.data.keys().hasOnly(['choice']) && request.resource.data.choice is string && eligible(c,request.resource.data.choice) && !exists(receipt()) && getAfter(receipt()).data.classId == c && getAfter(receipt()).data.choice == request.resource.data.choice;
-    allow update,delete: if false;
+    allow update: if false;
+    allow delete: if admin() && valid(c) && get(/databases/$(database)/documents/classes/$(c)).data.open == false && get(/databases/$(database)/documents/classes/$(c)).data.resetting == true;
    }
   }
  }
