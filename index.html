@@ -23,10 +23,163 @@ const ref=(...p)=>doc(db,...p);const works=async c=>(await getDocs(collection(db
 const config=async c=>(await getDoc(ref('classes',c))).data()||{open:false};
 async function showStudent(user,c){const conf=await config(c), list=await works(c), ballot=await getDoc(ref('receipts',user.email.toLowerCase()));let selected=null;const p=panel(c+' 班作品展覽');p.append(el('p',ballot.exists()?'你已完成投票。':conf.open?'請選擇一件作品。':'目前尚未開放投票。'));const grid=el('div');grid.className='grid';const cards=[];for(const w of list.sort(()=>Math.random()-.5)){const a=el('article'),poster=el('div','Scratch');poster.className='poster';a.append(poster,el('h3',w.title));a.append(btn('觀看作品',()=>play(c,w.id),true));const b=btn('選擇作品',()=>{selected=w.id;cards.forEach(x=>x.a.classList.toggle('chosen',x.id===selected));submit.disabled=false;});b.disabled=!conf.open||ballot.exists();a.append(b);cards.push({id:w.id,a});grid.append(a);}p.append(grid);const submit=btn('確認送出選票',async()=>{if(!selected||!confirm('每人一票，送出後不可更改。'))return;await runTransaction(db,async tx=>{const b=ref('receipts',user.email.toLowerCase()),s=ref('classes',c),w=ref('classes',c,'works',selected);const [old,setting,work]=await Promise.all([tx.get(b),tx.get(s),tx.get(w)]);if(old.exists()||!setting.data()?.open||!work.exists())throw Error('已投票、已截止或作品不存在');tx.set(b,{classId:c,choice:selected});tx.set(ref('classes',c,'ballots',user.uid),{choice:selected});});alert('投票成功');await render(user);});submit.disabled=true;p.append(submit);$('app').append(p);}
 async function play(c,id){const snap=await getDocs(collection(db,'classes',c,'works',id,'chunks'));const parts=snap.docs.sort((a,b)=>Number(a.id)-Number(b.id)).map(x=>x.data().data);if(!parts.length)throw Error('作品檔案未上傳');const frame=el('iframe');frame.setAttribute('sandbox','allow-scripts');frame.src='./player.html?v=3';frame.onload=()=>frame.contentWindow.postMessage({sb3:parts.join('')},'*');$('stage').replaceChildren(frame);$('player').showModal();}
-async function showAdmin(c){$('app').replaceChildren();const p=panel('教師管理後台');const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);for(const n of classes)p.append(btn(n+' 班',()=>showAdmin(n),n!==c));$('app').append(p);const conf=await config(c),list=await works(c);for(const w of list){const score=await getDoc(ref('classes',c,'scores',w.id));w.score=score.data()?.score??w.score??0;}const votes=(await getDocs(collection(db,'classes',c,'ballots'))).docs.map(x=>x.data().choice);const count=id=>votes.filter(x=>x===id).length;
-const r=panel(c+' 班｜投票管理');r.append(el('p','候選 '+list.length+'/10　｜　已投票 '+votes.length+' 人　｜　'+(conf.open?'開放中':'已關閉')));r.append(el('p','學生資格：@student.tsps.tp.edu.tw；無需名冊。'));r.append(btn(conf.open?'截止投票':'開放投票',async()=>{if(!conf.open&&list.length!==10)throw Error('須先備妥10件作品');await setDoc(ref('classes',c),{open:!conf.open},{merge:true});await showAdmin(c);},true));$('app').append(r);
-const u=panel('上傳入選作品');const seat=input(u,'座號'),title=input(u,'作品名稱'),score=input(u,'初評總分','number'),file=input(u,'Scratch 原始檔','file');file.accept='.sb3';u.append(btn('上傳作品',async()=>{if(conf.open||votes.length)throw Error('投票開始後禁止修改作品');const id=seat.value.trim().padStart(2,'0'),f=file.files[0],n=Number(score.value);if(!/^\d{2}$/.test(id)||!title.value.trim()||!score.value||n<0||n>100||!f||!f.name.endsWith('.sb3')||f.size>10000000)throw Error('請檢查欄位與檔案（10MB內）');if(list.length>=10&&!list.some(w=>w.id===id))throw Error('最多10件作品');const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(f);});if(!data.startsWith('UEsDB'))throw Error('SB3檔案格式錯誤');const batch=writeBatch(db);const old=await getDocs(collection(db,'classes',c,'works',id,'chunks'));old.docs.forEach(x=>batch.delete(x.ref));for(let i=0;i<data.length;i+=600000)batch.set(ref('classes',c,'works',id,'chunks',String(i/600000)),{data:data.slice(i,i+600000)});batch.set(ref('classes',c,'works',id),{title:title.value.trim()});batch.set(ref('classes',c,'scores',id),{score:n});await batch.commit();await showAdmin(c);}));$('app').append(u);
-const t=panel('各班入選作品票數');t.append(el('p','人氣獎由班級先選出，教務處評選前三名時排除人氣獎。票數按原始紀錄呈現。'),btn('重新整理票數',()=>showAdmin(c),true));const rows=[['座號','作品','原始票數']];for(const w of list.sort((a,b)=>count(b.id)-count(a.id)||a.id.localeCompare(b.id))){rows.push([w.id,w.title,count(w.id)]);}const table=el('table');for(const row of rows){const tr=el('tr');row.forEach(v=>tr.append(el('td',v)));table.append(tr);}const wrap=el('div');wrap.className='table';wrap.append(table);t.append(wrap,btn('匯出 CSV',()=>{const csv=rows.map(row=>row.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\n');const a=el('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));a.download=c+'-票數.csv';a.click();URL.revokeObjectURL(a.href);},true));$('app').append(t);}
+
+const fileName=(c,id)=>c+'-'+id+'.sb3';
+const csvSafe=v=>{let t=String(v??'');if(/^[=+\-@\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
+const csvText=rows=>'\ufeff'+rows.map(row=>row.map(csvSafe).join(',')).join('\r\n');
+function download(blob,name){const a=el('a');const url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+async function bytesFor(c,id){
+ const snap=await getDocs(collection(db,'classes',c,'works',id,'chunks'));
+ const docs=snap.docs.sort((a,b)=>Number(a.id)-Number(b.id));
+ if(!docs.length||docs.some((d,i)=>d.id!==String(i)||typeof d.data().data!=='string'))throw Error(id+'號作品檔案缺失');
+ const data=Uint8Array.from(atob(docs.map(x=>x.data().data).join('')),x=>x.charCodeAt(0));
+ if(data[0]!==80||data[1]!==75)throw Error(id+'號作品格式錯誤');
+ return data;
+}
+// ZIP STORE format, UTF-8 filenames, CRC32; no external library required for export.
+const crcTable=Array.from({length:256},(_,n)=>{let c=n;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
+function crc32(data){let c=0xffffffff;for(const x of data)c=crcTable[(c^x)&255]^(c>>>8);return (c^0xffffffff)>>>0;}
+function zipFiles(files){
+ const enc=new TextEncoder(),parts=[],central=[];let offset=0,size=0;
+ for(const {name,data} of files){
+  const n=enc.encode(name),crc=crc32(data),lh=new Uint8Array(30),ch=new Uint8Array(46);
+  const l=new DataView(lh.buffer),v=new DataView(ch.buffer);
+  l.setUint32(0,0x04034b50,true);l.setUint16(4,20,true);l.setUint16(6,0x800,true);l.setUint16(12,33,true);l.setUint32(14,crc,true);l.setUint32(18,data.length,true);l.setUint32(22,data.length,true);l.setUint16(26,n.length,true);
+  v.setUint32(0,0x02014b50,true);v.setUint16(4,20,true);v.setUint16(6,20,true);v.setUint16(8,0x800,true);v.setUint16(14,33,true);v.setUint32(16,crc,true);v.setUint32(20,data.length,true);v.setUint32(24,data.length,true);v.setUint16(28,n.length,true);v.setUint32(42,offset,true);
+  parts.push(lh,n,data);central.push(ch,n);offset+=lh.length+n.length+data.length;size+=ch.length+n.length;
+ }
+ const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,size,true);e.setUint32(16,offset,true);
+ return new Blob([...parts,...central,end],{type:'application/zip'});
+}
+async function freshClass(c){
+ const conf=await config(c),list=await works(c);
+ for(const w of list){const score=await getDoc(ref('classes',c,'scores',w.id));w.score=score.data()?.score??w.score??null;w.rank=score.data()?.rank??null;w.student=score.data()?.student??'';}
+ const ballots=(await getDocs(collection(db,'classes',c,'ballots'))).docs.map(x=>x.data().choice);
+ for(const w of list)w.votes=ballots.filter(x=>x===w.id).length;
+ if(list.reduce((n,w)=>n+w.votes,0)!==ballots.length)throw Error('有選票未對應候選作品，請先檢查資料');
+ return {conf,list,ballots};
+}
+function orderRank(list){return [...list].sort((a,b)=>(a.rank??999)-(b.rank??999)||(b.score??-1)-(a.score??-1)||a.id.localeCompare(b.id));}
+function reportRows(c,d){
+ return [['班級','初選名次','座號','姓名（若有）','作品名稱','原始票數','人氣獎','SB3檔名'],...orderRank(d.list).map((w,i)=>[c,w.rank??'',w.id,w.student,w.title,w.votes,(d.conf.popularConfirmed===true&&(d.conf.popular||[]).includes(w.id))?'人氣獎':'',fileName(c,w.id)])];
+}
+function verifyFinal(d){
+ if(d.conf.open||d.list.length!==10||d.conf.popularConfirmed!==true||!Array.isArray(d.conf.popular)||d.conf.popular.length!==2||new Set(d.conf.popular).size!==2||d.conf.popular.some(id=>!d.list.some(w=>w.id===id)))throw Error('請先截止投票、備妥10件作品並確認兩名人氣獎');
+ const ranks=d.list.map(w=>w.rank);
+ if(ranks.some(x=>!Number.isInteger(x)||x<1||x>10)||new Set(ranks).size!==10)throw Error('請先完成不重複的初選名次1～10');
+}
+let adminView=0,adminBusy=false;
+async function showAdmin(c){
+ const view=++adminView;
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6');
+ const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
+ for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
+ const d=await freshClass(c);if(view!==adminView)return;
+ const {conf,list,ballots}=d;const locked=conf.open||conf.everOpened===true||ballots.length>0||conf.popularConfirmed===true;
+ const task=fn=>async()=>{if(adminBusy)throw Error('作業進行中，請勿重複操作');adminBusy=true;try{await fn();}finally{adminBusy=false;}};
+ const r=panel(c+' 班｜投票管理');
+ r.append(el('p','候選 '+list.length+'/10　｜　已投票 '+ballots.length+' 人　｜　'+(conf.open?'開放中':'已關閉')));
+ r.append(el('p','學生資格：@student.tsps.tp.edu.tw；無需名冊。'));
+ r.append(btn(conf.open?'截止投票':'開放投票',task(async()=>{
+  const now=await freshClass(c);
+  if(!now.conf.open&&now.list.length!==10)throw Error('須先備妥10件作品');
+  if(!now.conf.open&&now.conf.popularConfirmed)throw Error('人氣獎已確認，不可重新開放');
+  if(!now.conf.open){for(const other of classes)if(other!==c&&(await config(other)).open)throw Error(other+'班仍開放投票，請先截止');}
+  if(!confirm(now.conf.open?'確認截止投票？':'確認開放本班投票？開放後作品將鎖定。'))return;
+  await setDoc(ref('classes',c),{open:!now.conf.open,everOpened:true},{merge:true});await showAdmin(c);
+ }),true));$('app').append(r);
+ const u=panel('批次上傳及替換入選作品');
+ u.append(el('p','可一次選擇1～10件 SB3。系統嘗試從檔名辨識座號，請逐列核對班級、座號、名稱與初選資料。每件上限3MB；開放投票後不得替換。'));
+ const file=input(u,'選擇 SB3 檔案','file');file.accept='.sb3';file.multiple=true;file.disabled=locked;
+ const editor=el('div'),status=el('p');u.append(editor,status);let edits=[];
+ const detect=f=>{const base=f.name.replace(/\.sb3$/i,'');const m=base.match(/^(50[1-6])[-_ ]?(\d{2})(?!\d)/);return m?{seat:m[1]===c?m[2]:'',wrong:m[1]!==c}: {seat:'',wrong:false};};
+ file.onchange=()=>{
+  editor.replaceChildren();edits=[];const files=[...file.files];if(files.length>10){status.textContent='一次最多10件';return;}
+  for(const f of files){
+   const guess=detect(f),row=el('div');row.className='panel';row.style.margin='8px 0';row.append(el('strong',f.name));if(guess.wrong)row.append(el('p','檔名班級與目前班級不同，請確認後重新選取正確檔案。'));
+   const old=list.find(w=>w.id===guess.seat),seat=input(row,'座號'),title=input(row,'作品名稱'),score=input(row,'初評總分','number'),rank=input(row,'初選名次','number'),student=input(row,'姓名（選填）');
+   seat.value=guess.seat;title.value=old?.title||f.name.replace(/\.sb3$/i,'');score.value=old?.score??'';rank.value=old?.rank??'';student.value=old?.student||'';
+   edits.push({f,seat,title,score,rank,student,wrong:guess.wrong});editor.append(row);
+  }status.textContent='已選取 '+files.length+' 件，請核對後上傳。';
+ };
+ u.append(btn('確認批次上傳',task(async()=>{
+  if(!edits.length)throw Error('請先選取檔案');
+  const now=await freshClass(c);
+  if(now.conf.open||now.conf.everOpened||now.conf.popularConfirmed||now.ballots.length)throw Error('投票已開始，作品鎖定');
+  const parsed=[];
+  for(const x of edits){
+   const id=x.seat.value.trim().padStart(2,'0'),score=Number(x.score.value),rank=Number(x.rank.value);
+   if(x.wrong||!/^\d{2}$/.test(id)||id==='00'||!x.title.value.trim()||!x.score.value||!Number.isFinite(score)||score<0||score>100||!Number.isInteger(rank)||rank<1||rank>10||!x.f.name.toLowerCase().endsWith('.sb3')||x.f.size>3000000)throw Error('請檢查 '+x.f.name+' 的班級、座號、分數、名次及檔案大小');
+   const arr=new Uint8Array(await x.f.arrayBuffer());if(arr[0]!==80||arr[1]!==75||arr[2]!==3||arr[3]!==4)throw Error('不是有效ZIP格式：'+x.f.name);
+   const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(x.f);});
+   parsed.push({id,title:x.title.value.trim(),score,rank,student:x.student.value.trim(),base64,originalName:x.f.name});
+  }
+  if(new Set(parsed.map(x=>x.id)).size!==parsed.length)throw Error('座號重複');
+  const final=[...now.list.filter(w=>!parsed.some(x=>x.id===w.id)),...parsed];
+  if(final.length>10)throw Error('每班最多10件');
+  const ranks=final.map(w=>w.rank).filter(x=>x!==null&&x!==undefined);if(new Set(ranks).size!==ranks.length)throw Error('初選名次重複');
+  if(parsed.some(x=>now.list.some(w=>w.id===x.id))&&!confirm('相同座號的作品將被替換，確認？'))return;
+  let done=0;
+  for(const x of parsed){
+   status.textContent='正在上傳 '+(done+1)+' / '+parsed.length+'：'+x.id;
+   const latest=await config(c);if(latest.open||latest.everOpened||latest.popularConfirmed)throw Error('投票已開放，停止上傳；已完成 '+done+' 件');
+   const batch=writeBatch(db),old=await getDocs(collection(db,'classes',c,'works',x.id,'chunks'));
+   const n=Math.ceil(x.base64.length/600000);
+   old.docs.filter(doc=>Number(doc.id)>=n||!/^\d+$/.test(doc.id)).forEach(doc=>batch.delete(doc.ref));
+   for(let i=0;i<n;i++)batch.set(ref('classes',c,'works',x.id,'chunks',String(i)),{data:x.base64.slice(i*600000,(i+1)*600000)});
+   batch.set(ref('classes',c,'works',x.id),{title:x.title});
+   batch.set(ref('classes',c,'scores',x.id),{score:x.score,rank:x.rank,student:x.student,originalName:x.originalName});
+   try{await batch.commit();done++;}catch(e){throw Error('已完成 '+done+' 件；'+x.id+'號上傳失敗：'+e.message+'。請重新整理確認。');}
+  }alert('已上傳 '+done+' 件');await showAdmin(c);
+ })));if(locked)u.lastChild.disabled=true;$('app').append(u);
+ const t=panel('各班入選作品與票數');
+ t.append(btn('重新整理票數',()=>showAdmin(c),true));
+ const table=el('table'),head=el('tr');
+ ['初選名次','座號','姓名','作品','初評','原始票數','人氣獎','操作'].forEach(v=>head.append(el('th',v)));table.append(head);
+ for(const w of orderRank(list)){
+  const tr=el('tr');[w.rank??'待補',w.id,w.student,w.title,w.score??'待補',w.votes,conf.popularConfirmed&&(conf.popular||[]).includes(w.id)?'人氣獎':'—'].forEach(v=>tr.append(el('td',v)));
+  const td=el('td');td.append(btn('預覽',()=>play(c,w.id),true),btn('下載SB3',task(async()=>download(new Blob([await bytesFor(c,w.id)],{type:'application/octet-stream'}),fileName(c,w.id))),true));
+  if(!locked)td.append(btn('刪除',task(async()=>{
+   if(!confirm('刪除 '+w.id+' 號作品？'))return;
+   const now=await freshClass(c);if(now.conf.open||now.conf.everOpened||now.ballots.length||now.conf.popularConfirmed)throw Error('作品已鎖定');
+   const chunks=await getDocs(collection(db,'classes',c,'works',w.id,'chunks')),batch=writeBatch(db);
+   chunks.docs.forEach(x=>batch.delete(x.ref));batch.delete(ref('classes',c,'works',w.id));batch.delete(ref('classes',c,'scores',w.id));await batch.commit();await showAdmin(c);
+  }),true));
+  td.append(btn('編輯初選資料',task(async()=>{
+   const rankText=prompt('初選名次（1～10）',w.rank??'');if(rankText===null)return;const rank=Number(rankText);
+   const scoreText=prompt('初評總分（0～100）',w.score??'');if(scoreText===null)return;const score=Number(scoreText);
+   const student=prompt('姓名（選填）',w.student);if(student===null)return;
+   const now=await freshClass(c);if(now.conf.popularConfirmed)throw Error('人氣獎確認後不可修改初選資料');
+   if(!rankText.trim()||!Number.isInteger(rank)||rank<1||rank>10||!scoreText.trim()||!Number.isFinite(score)||score<0||score>100||now.list.some(x=>x.id!==w.id&&x.rank===rank))throw Error('名次或分數錯誤／名次重複');
+   await setDoc(ref('classes',c,'scores',w.id),{rank,score,student:student.trim()},{merge:true});await showAdmin(c);
+  }),true));tr.append(td);table.append(tr);
+ }
+ const wrap=el('div');wrap.className='table';wrap.append(table);t.append(wrap);$('app').append(t);
+ const award=panel('人氣獎確認');
+ const ordered=[...list].sort((a,b)=>b.votes-a.votes||(b.score??-1)-(a.score??-1)||a.id.localeCompare(b.id));
+ const tie=ordered.length>=3&&ordered[1].votes===ordered[2].votes&&(ordered[1].score===ordered[2].score||ordered[1].score===null||ordered[2].score===null);
+ const options=conf.popularConfirmed?conf.popular:tie?[]:ordered.slice(0,2).map(w=>w.id);
+ const selectors=[0,1].map(i=>{award.append(el('label','人氣獎 '+(i+1)));const sel=el('select');const blank=el('option','請選擇');blank.value='';sel.append(blank);for(const w of ordered){const o=el('option',w.id+'號｜'+w.title+'｜'+w.votes+'票');o.value=w.id;sel.append(o);}sel.value=options?.[i]||'';award.append(sel);return sel;});
+ award.append(el('p',tie?'第二名同票且同分或缺少分數，請依校方規則確認後手動選擇。':'建議依票數排序，同票以教師初評較高者優先。'));
+ award.append(btn('確認兩名人氣獎',task(async()=>{
+  const now=await freshClass(c),ids=selectors.map(x=>x.value);
+  if(now.conf.open||now.list.length!==10||!now.ballots.length||ids.some(id=>!now.list.some(w=>w.id===id))||new Set(ids).size!==2)throw Error('請先截止投票、有有效選票並選出兩名不同作品');
+  const picked=now.list.filter(w=>ids.includes(w.id)),others=now.list.filter(w=>!ids.includes(w.id));
+  if(picked.some(w=>others.some(o=>o.votes>w.votes||(o.votes===w.votes&&o.score!==null&&w.score!==null&&o.score>w.score))))throw Error('選擇不符合票數及同票初評規則');
+  if(!confirm('確認人氣獎：'+ids.join('、')+'號？'))return;
+  await setDoc(ref('classes',c),{popular:ids,popularConfirmed:true},{merge:true});await showAdmin(c);
+ })));$('app').append(award);
+ const out=panel('交付教務處');
+ out.append(el('p','完整名單含班級、初選名次、座號、姓名（選填）、作品名稱、原始票數、人氣獎及對應SB3檔名。ZIP包含10件原始檔及名單CSV，可直接以Scratch開啟作品。'));
+ out.append(btn('匯出完整名單 CSV',task(async()=>{
+  const now=await freshClass(c);verifyFinal(now);download(new Blob([csvText(reportRows(c,now))],{type:'text/csv;charset=utf-8'}),c+'班-入選名單及票數.csv');
+ })),btn('一鍵下載班級 ZIP',task(async()=>{
+  const now=await freshClass(c);verifyFinal(now);const enc=new TextEncoder(),files=[{name:c+'班-入選名單及票數.csv',data:enc.encode(csvText(reportRows(c,now)))},{name:'評選說明.txt',data:enc.encode(c+'班｜人氣獎：'+now.conf.popular.join('、')+'號\n其餘8件交教務處評選特優、優勝、優等。\nSB3檔案可直接用Scratch開啟。')}];
+  let n=0;for(const w of orderRank(now.list)){outStatus.textContent='正在下載原始作品 '+(++n)+'/10';files.push({name:'前10名Scratch作品/'+fileName(c,w.id),data:await bytesFor(c,w.id)});}
+  download(zipFiles(files),c+'班-校慶動畫評選.zip');outStatus.textContent='已產生ZIP，請檢查下載檔案。';
+ })));
+ const outStatus=el('p');out.append(outStatus);$('app').append(out);
+}
 async function render(user){$('app').replaceChildren();$('status').replaceChildren();if(!user){$('status').append(el('p','請使用學校 Google 信箱登入。'),btn('Google 登入',()=>signInWithPopup(auth,new GoogleAuthProvider())));return;}$('status').append(el('span','已登入：'+user.email),btn('登出',()=>signOut(auth),true));const a=await getDoc(ref('admins',user.uid));if(a.data()?.enabled===true){await showAdmin('501');return;}if(!user.emailVerified||!user.email?.toLowerCase().endsWith('@student.tsps.tp.edu.tw')){$('app').append(panel('請使用 @student.tsps.tp.edu.tw 學校信箱登入。'));return;}const p=panel('請選擇班級');p.append(el('p','每個學校帳號全系統限投一票，請選擇自己的班級。'));for(const c of classes)p.append(btn(c+' 班',async()=>{$('app').replaceChildren(p);await showStudent(user,c);},true));$('app').append(p);}
 onAuthStateChanged(auth,user=>render(user).catch(e=>say('系統訊息：'+e.message)));
 }
