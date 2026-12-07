@@ -2,22 +2,31 @@ rules_version = '2';
 service cloud.firestore {
  match /databases/{database}/documents {
   function signed(){return request.auth != null && request.auth.token.email_verified == true;}
-  function admin(){return signed() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));}
-  function member(c){return signed() && get(/databases/$(database)/documents/members/$(request.auth.token.email.lower())).data.classId == c;}
+  function admin(){return signed() && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.enabled == true;}
+  function school(){return signed() && request.auth.token.email.lower().matches('^[^@]+@student[.]tsps[.]tp[.]edu[.]tw$');}
+  function valid(c){return c in ['501','502','503','504','505','506'];}
+  function receipt(){return /databases/$(database)/documents/receipts/$(request.auth.token.email.lower());}
+  function ballot(c){return /databases/$(database)/documents/classes/$(c)/ballots/$(request.auth.uid);}
+  function eligible(c,id){return valid(c) && get(/databases/$(database)/documents/classes/$(c)).data.open == true && exists(/databases/$(database)/documents/classes/$(c)/works/$(id));}
   match /admins/{uid}{allow get: if signed() && request.auth.uid == uid; allow list,write: if false;}
-  match /members/{email}{allow get: if admin() || (signed() && request.auth.token.email.lower()==email); allow list,write: if admin();}
+  match /receipts/{email}{
+   allow get: if school() && request.auth.token.email.lower()==email;
+   allow create: if school() && request.auth.token.email.lower()==email && request.resource.data.keys().hasOnly(['classId','choice']) && request.resource.data.classId is string && request.resource.data.choice is string && eligible(request.resource.data.classId,request.resource.data.choice) && !exists(ballot(request.resource.data.classId)) && getAfter(ballot(request.resource.data.classId)).data.choice == request.resource.data.choice;
+   allow update,delete,list: if false;
+  }
   match /classes/{c}{
-   allow read: if admin() || member(c);
-   allow write: if admin();
+   allow read: if admin() || (school() && valid(c));
+   allow write: if admin() && valid(c);
+   match /scores/{id}{allow read,write: if admin();}
    match /works/{id}{
-    allow read: if admin() || member(c);
+    allow read: if admin() || (school() && valid(c));
     allow write: if admin();
-    match /chunks/{part}{allow read: if admin() || member(c); allow write: if admin();}
+    match /chunks/{part}{allow read: if admin() || (school() && valid(c)); allow write: if admin();}
    }
    match /ballots/{uid}{
-    allow get: if admin() || (member(c) && request.auth.uid==uid);
+    allow get: if admin() || (school() && request.auth.uid==uid);
     allow list: if admin();
-    allow create: if member(c) && request.auth.uid==uid && get(/databases/$(database)/documents/classes/$(c)).data.open==true && request.resource.data.keys().hasOnly(['choice']) && request.resource.data.choice is string && exists(/databases/$(database)/documents/classes/$(c)/works/$(request.resource.data.choice));
+    allow create: if school() && request.auth.uid==uid && request.resource.data.keys().hasOnly(['choice']) && request.resource.data.choice is string && eligible(c,request.resource.data.choice) && !exists(receipt()) && getAfter(receipt()).data.classId == c && getAfter(receipt()).data.choice == request.resource.data.choice;
     allow update,delete: if false;
    }
   }
