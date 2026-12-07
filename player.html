@@ -1,5 +1,12 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>
 *{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden}body{font:16px system-ui;text-align:center;background:#f1f5f9;display:flex;flex-direction:column;align-items:center;padding:8px;gap:6px}#controls{display:flex;justify-content:center;gap:8px;flex:none}button{padding:8px 16px;border:0;border-radius:7px;background:#187b56;color:white;cursor:pointer}button:disabled{opacity:.5}#status{margin:0;font-size:13px;flex:none}#viewport{flex:1;min-height:0;min-width:0;width:100%;display:grid;place-items:center;overflow:hidden}#stage{position:relative;width:480px;height:360px;max-width:100%;overflow:hidden}
+/* Pin the stage origin explicitly: absolute canvas static positioning
+   can otherwise inherit the centered text alignment of the host. */
+#stage{text-align:left;flex:none}
+#stage .sc-root{position:relative!important;width:100%!important;height:100%!important;display:flex!important;align-items:center!important;justify-content:center!important;text-align:left!important}
+#stage .sc-layers{position:relative!important;flex:none!important;text-align:left!important}
+#stage .sc-layers > canvas,#stage .sc-canvas{position:absolute!important;left:0!important;top:0!important;display:block!important;width:100%!important;height:100%!important;margin:0!important;max-width:none!important}
+#stage .sc-scaled-overlays-outer{position:absolute!important;left:0!important;top:0!important}
 </style><div id="controls"><button id="start" disabled>綠旗開始</button><button id="stop" disabled>停止</button></div><p id="status">等待載入作品</p><div id="viewport"><div id="stage"></div></div><script src="https://unpkg.com/@turbowarp/scaffolding@0.3.0/dist/scaffolding-min.js"></script><script>
 let runner;
 const stage=document.getElementById('stage');
@@ -21,7 +28,7 @@ addEventListener('message',async e=>{
   runner.setup();runner.appendTo(stage);
   fit();
   await runner.loadProject(Uint8Array.from(atob(e.data.sb3),c=>c.charCodeAt(0)));
-  document.getElementById('status').textContent='載入完成';
+  document.getElementById('status').textContent='載入完成 · v3';
   requestAnimationFrame(fit);
   document.getElementById('start').disabled=false;
   document.getElementById('stop').disabled=false;
