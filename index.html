@@ -110,7 +110,7 @@ function verifyFinal(d){
 let adminView=0,adminBusy=false;
 async function showAdmin(c){
  const view=++adminView;
- $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.4');
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.5');
  const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
  for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
  const d=await freshClass(c);if(view!==adminView)return;
@@ -196,6 +196,27 @@ async function showAdmin(c){
  })));if(locked)u.lastChild.disabled=true;$('app').append(u);
  const t=panel('各班入選作品與票數');
  t.append(btn('重新整理票數',()=>showAdmin(c),true));
+ const deleteAll=btn('一鍵刪除本班所有作品',task(async()=>{
+  const now=await freshClass(c);
+  if(now.conf.resetting||now.conf.open||now.conf.everOpened||now.ballots.length||now.conf.popularConfirmed)throw Error('作品已鎖定；請先截止投票並重置本班投票');
+  if(!now.list.length)throw Error('本班沒有作品可刪除');
+  if(prompt('警告：永久刪除 '+c+' 班全部 '+now.list.length+' 件作品、原始SB3及初選資料，不影響其他班級。請輸入 '+c+' 確認')!==c)return;
+  const batch=writeBatch(db);let writes=0;
+  for(const w of now.list){
+   const chunks=await getDocs(collection(db,'classes',c,'works',w.id,'chunks'));
+   chunks.docs.forEach(x=>{batch.delete(x.ref);writes++;});
+   batch.delete(ref('classes',c,'works',w.id));batch.delete(ref('classes',c,'scores',w.id));writes+=2;
+  }
+  if(writes>400)throw Error('作品資料量異常，請改用逐件刪除');
+  const latest=await freshClass(c);
+  if(latest.conf.resetting||latest.conf.open||latest.conf.everOpened||latest.ballots.length||latest.conf.popularConfirmed||latest.list.map(w=>w.id).sort().join(',')!==now.list.map(w=>w.id).sort().join(','))throw Error('班級狀態已變更，請重新整理');
+  await batch.commit();
+  if((await works(c)).length)throw Error('仍有作品存在，請重新整理確認');
+  alert(c+'班全部作品已刪除');await showAdmin(c);
+ }));
+ deleteAll.style.background='#a62c36';deleteAll.disabled=Boolean(locked||!list.length);
+ t.append(deleteAll,el('p','批次清除只影響目前班級，刪除後無法復原。曾開放投票的班級須先截止並重置投票。'));
+
  const table=el('table'),head=el('tr');
  ['座號','姓名','作品','原始票數','人氣獎','操作'].forEach(v=>head.append(el('th',v)));table.append(head);
  for(const w of orderRank(list)){
