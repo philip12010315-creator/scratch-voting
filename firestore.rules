@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signed(){return request.auth != null && request.auth.token.email_verified == true;}
+  function admin(){return signed() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));}
+  function member(c){return signed() && get(/databases/$(database)/documents/members/$(request.auth.token.email.lower())).data.classId == c;}
+  match /admins/{uid}{allow get: if signed() && request.auth.uid == uid; allow list,write: if false;}
+  match /members/{email}{allow get: if admin() || (signed() && request.auth.token.email.lower()==email); allow list,write: if admin();}
+  match /classes/{c}{
+   allow read: if admin() || member(c);
+   allow write: if admin();
+   match /works/{id}{
+    allow read: if admin() || member(c);
+    allow write: if admin();
+    match /chunks/{part}{allow read: if admin() || member(c); allow write: if admin();}
+   }
+   match /ballots/{uid}{
+    allow get: if admin() || (member(c) && request.auth.uid==uid);
+    allow list: if admin();
+    allow create: if member(c) && request.auth.uid==uid && get(/databases/$(database)/documents/classes/$(c)).data.open==true && request.resource.data.keys().hasOnly(['choice']) && request.resource.data.choice is string && exists(/databases/$(database)/documents/classes/$(c)/works/$(request.resource.data.choice));
+    allow update,delete: if false;
+   }
+  }
+ }
+}
