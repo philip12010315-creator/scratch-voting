@@ -1,0 +1,17 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{font:16px system-ui;text-align:center;margin:0;background:#f1f5f9}button{padding:10px 16px;margin:5px;border:0;border-radius:7px;background:#187b56;color:white}#stage{width:100%;max-width:640px;aspect-ratio:4/3;margin:auto}</style><button id="start" disabled>綠旗開始</button><button id="stop" disabled>停止</button><p id="status">等待載入作品</p><div id="stage"></div><script src="https://unpkg.com/@turbowarp/scaffolding@0.3.0/dist/scaffolding-min.js"></script><script>
+let runner;
+addEventListener('message',async e=>{
+ if(e.source!==parent||typeof e.data?.sb3!=='string')return;
+ try{
+  runner=new Scaffolding.Scaffolding();
+  runner.width=480;runner.height=360;
+  runner.setup();runner.appendTo(document.getElementById('stage'));
+  await runner.loadProject(Uint8Array.from(atob(e.data.sb3),c=>c.charCodeAt(0)));
+  document.getElementById('status').textContent='載入完成';
+  document.getElementById('start').disabled=false;
+  document.getElementById('stop').disabled=false;
+ }catch(err){document.getElementById('status').textContent='播放器載入失敗：'+err.message;}
+});
+document.getElementById('start').onclick=()=>runner.start();
+document.getElementById('stop').onclick=()=>runner.vm.stopAll();
+</script></html>
