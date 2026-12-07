@@ -51,6 +51,46 @@ function zipFiles(files){
  const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,size,true);e.setUint32(16,offset,true);
  return new Blob([...parts,...central,end],{type:'application/zip'});
 }
+
+async function zipCandidates(file){
+ if(file.size>35000000)throw Error('ZIP 壓縮檔不可超過35MB');
+ const buf=await file.arrayBuffer(),v=new DataView(buf),u=new Uint8Array(buf);
+ let end=-1;for(let i=u.length-22;i>=Math.max(0,u.length-65557);i--){if(v.getUint32(i,true)===0x06054b50&&i+22+v.getUint16(i+20,true)===u.length){end=i;break;}}
+ if(end<0)throw Error('無法讀取ZIP目錄');
+ const count=v.getUint16(end+10,true),size=v.getUint32(end+12,true),start=v.getUint32(end+16,true);
+ if(v.getUint16(end+4,true)||v.getUint16(end+6,true)||v.getUint16(end+8,true)!==count||count===65535||start+size>end||count>2000)throw Error('不支援分卷、ZIP64或過多檔案的ZIP');
+ let pos=start;const entries=[];
+ for(let i=0;i<count;i++){
+  if(pos+46>start+size||v.getUint32(pos,true)!==0x02014b50)throw Error('ZIP目錄損毀');
+  const flags=v.getUint16(pos+8,true),method=v.getUint16(pos+10,true),crc=v.getUint32(pos+16,true),packed=v.getUint32(pos+20,true),length=v.getUint32(pos+24,true),nl=v.getUint16(pos+28,true),xl=v.getUint16(pos+30,true),cl=v.getUint16(pos+32,true),off=v.getUint32(pos+42,true);
+  if(pos+46+nl+xl+cl>start+size)throw Error('ZIP目錄長度錯誤');
+  const raw=u.subarray(pos+46,pos+46+nl);let path;try{path=new TextDecoder('utf-8',{fatal:true}).decode(raw);}catch{try{path=new TextDecoder('big5',{fatal:true}).decode(raw);}catch{path=new TextDecoder().decode(raw);}}
+  path=path.replace(/\\/g,'/');const name=path.split('/').pop();pos+=46+nl+xl+cl;
+  if(!name||path.split('/').includes('__MACOSX')||name.startsWith('._')||!/\.sb3$/i.test(name))continue;
+  if(entries.length>=10)throw Error('ZIP 內超過10件 SB3，請重新整理壓縮檔');
+  if(length>3000000||length<4)throw Error(name+' 超過3MB或檔案無效');
+  if(flags&1||![0,8].includes(method))throw Error(name+' 使用不支援的加密或壓縮格式');
+  entries.push({name,method,crc,packed,length,off});
+ }
+ if(!entries.length)throw Error('ZIP內沒有SB3作品');
+ const result=[];
+ for(const e of entries){
+  if(e.off+30>start||v.getUint32(e.off,true)!==0x04034b50)throw Error('ZIP檔案標頭損毀');
+  const p=e.off+30+v.getUint16(e.off+26,true)+v.getUint16(e.off+28,true);
+  if(p+e.packed>start)throw Error('ZIP檔案資料損毀');
+  const packed=u.subarray(p,p+e.packed);let data;
+  if(e.method===0){data=packed;}else{
+   if(typeof DecompressionStream==='undefined')throw Error('瀏覽器不支援ZIP解壓縮，請使用新版Chrome或Edge');
+   const reader=new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();const pieces=[];let total=0;
+   try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>e.length||total>3000000)throw Error('解壓縮大小異常');pieces.push(value);}}finally{await reader.cancel().catch(()=>{});}
+   data=new Uint8Array(total);let at=0;for(const piece of pieces){data.set(piece,at);at+=piece.length;}
+  }
+  if(data.length!==e.length||crc32(data)!==e.crc||data[0]!==80||data[1]!==75||data[2]!==3||data[3]!==4)throw Error(e.name+' 完整性檢查失敗');
+  result.push(new File([data],e.name,{type:'application/octet-stream'}));
+ }
+ return result;
+}
+
 async function freshClass(c){
  const conf=await config(c),list=await works(c);
  for(const w of list){const score=await getDoc(ref('classes',c,'scores',w.id));w.score=score.data()?.score??w.score??null;w.rank=score.data()?.rank??null;w.student=score.data()?.student??'';}
@@ -71,7 +111,7 @@ function verifyFinal(d){
 let adminView=0,adminBusy=false;
 async function showAdmin(c){
  const view=++adminView;
- $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6');
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.2');
  const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
  for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
  const d=await freshClass(c);if(view!==adminView)return;
@@ -89,12 +129,13 @@ async function showAdmin(c){
   await setDoc(ref('classes',c),{open:!now.conf.open,everOpened:true},{merge:true});await showAdmin(c);
  }),true));$('app').append(r);
  const u=panel('批次上傳及替換入選作品');
- u.append(el('p','可一次選擇1～10件 SB3。系統嘗試從檔名辨識座號，請逐列核對班級、座號、名稱與初選資料。每件上限3MB；開放投票後不得替換。'));
- const file=input(u,'選擇 SB3 檔案','file');file.accept='.sb3';file.multiple=true;file.disabled=locked;
- const editor=el('div'),status=el('p');u.append(editor,status);let edits=[];
+ u.append(el('p','可直接選擇 ZIP 壓縮檔或1～10件 SB3，合計最多10件作品。ZIP可包含資料夾，其他檔案會忽略。系統嘗試從檔名辨識座號，請逐列核對班級、座號、名稱與初選資料。每件上限3MB；開放投票後不得替換。'));
+ const file=input(u,'選擇 ZIP 或 SB3 檔案','file');file.accept='.zip,.sb3';file.multiple=true;file.disabled=locked;
+ const editor=el('div'),status=el('p');u.append(editor,status);let edits=[],selectionToken=0,extracting=false;
  const detect=f=>{const base=f.name.replace(/\.sb3$/i,'');const m=base.match(/^(50[1-6])[-_ ]?(\d{2})(?!\d)/);return m?{seat:m[1]===c?m[2]:'',wrong:m[1]!==c}: {seat:'',wrong:false};};
- file.onchange=()=>{
-  editor.replaceChildren();edits=[];const files=[...file.files];if(files.length>10){status.textContent='一次最多10件';return;}
+ file.onchange=async()=>{
+  const token=++selectionToken;editor.replaceChildren();edits=[];extracting=true;status.textContent='正在檢查及解壓縮檔案…';let files=[];
+  try{for(const f of file.files){if(/\.zip$/i.test(f.name))files.push(...await zipCandidates(f));else if(/\.sb3$/i.test(f.name))files.push(f);else throw Error('只接受ZIP或SB3');if(files.length>10)throw Error('一次最多10件作品（包含ZIP內作品）');}if(!files.length)throw Error('請選擇作品');if(new Set(files.map(f=>f.name.toLowerCase())).size!==files.length)throw Error('存在重複檔名，請先整理');}catch(e){if(token===selectionToken){status.textContent=e.message;extracting=false;}return;}if(token!==selectionToken)return;extracting=false;
   for(const f of files){
    const guess=detect(f),row=el('div');row.className='panel';row.style.margin='8px 0';row.append(el('strong',f.name));if(guess.wrong)row.append(el('p','檔名班級與目前班級不同，請確認後重新選取正確檔案。'));
    const old=list.find(w=>w.id===guess.seat),seat=input(row,'座號'),title=input(row,'作品名稱'),score=input(row,'初評總分','number'),rank=input(row,'初選名次','number'),student=input(row,'姓名（選填）');
@@ -103,7 +144,7 @@ async function showAdmin(c){
   }status.textContent='已選取 '+files.length+' 件，請核對後上傳。';
  };
  u.append(btn('確認批次上傳',task(async()=>{
-  if(!edits.length)throw Error('請先選取檔案');
+  if(extracting)throw Error('正在解壓縮，請稍後再確認');if(!edits.length)throw Error('請先選取檔案');
   const now=await freshClass(c);
   if(now.conf.open||now.conf.everOpened||now.conf.popularConfirmed||now.ballots.length)throw Error('投票已開始，作品鎖定');
   const parsed=[];
