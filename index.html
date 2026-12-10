@@ -21,8 +21,31 @@ else{
 const auth=getAuth(initializeApp(firebaseConfig)),db=getFirestore();
 const ref=(...p)=>doc(db,...p);const works=async c=>(await getDocs(collection(db,'classes',c,'works'))).docs.map(x=>({id:x.id,...x.data()}));
 const config=async c=>(await getDoc(ref('classes',c))).data()||{open:false};
+
+const demoTitles=['校慶煙火','歡樂運動會','校園巡禮','生日快樂78','接力賽跑','舞台表演','校慶園遊會','彩虹氣球','創意校徽','祝福再興'];
+const demoIcons=['🎆','🏃','🏫','🎂','🏅','🎵','🎪','🎈','⭐','🎉'];
+const demoColors=['#234b75','#39856d','#477dba','#b65f78','#ba7546','#6958a2','#ab624f','#348d98','#456389','#99619b'];
+function demoWorks(c){return demoTitles.map((title,i)=>({id:'demo-'+i,title:'示範作品 '+String(i+1).padStart(2,'0')+'｜'+title,demoIndex:i}));}
+function playDemo(i){
+ const stage=$('stage');stage.replaceChildren();
+ const controls=el('div');controls.style.cssText='text-align:center;margin:8px 0';
+ const canvas=el('canvas');canvas.width=480;canvas.height=360;canvas.style.cssText='display:block;width:100%;max-width:480px;height:auto;margin:auto;border-radius:8px';
+ const ctx=canvas.getContext('2d');let raf=0,t=0;
+ function draw(){
+  ctx.fillStyle=demoColors[i];ctx.fillRect(0,0,480,360);
+  ctx.fillStyle='#ffffff';ctx.textAlign='center';ctx.font='bold 23px sans-serif';ctx.fillText('再興國小 78週年校慶',240,45);
+  ctx.font='bold 26px sans-serif';ctx.fillText(demoTitles[i],240,85);
+  for(let j=0;j<22;j++){ctx.fillStyle=['#ffe7a0','#ffffff','#ffadad','#a3e8cf'][j%4];ctx.beginPath();ctx.arc((j*67+t*(1+i%3))%480,110+(j*29)%210,2+j%4,0,Math.PI*2);ctx.fill();}
+  ctx.font='100px sans-serif';ctx.fillText(demoIcons[i],240+Math.sin(t/25)*70,220+Math.sin(t/13)*12);
+  ctx.font='bold 16px sans-serif';ctx.fillStyle='#fff';ctx.fillText('教學示範動畫・非正式參賽作品',240,335);
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;}
+ controls.append(btn('綠旗開始',()=>{stop();t=0;const loop=()=>{if(!$('player').open||!canvas.isConnected){stop();return;}t++;draw();raf=requestAnimationFrame(loop);};loop();}),btn('停止',stop,true));
+ stage.append(controls,canvas);draw();$('player').showModal();
+}
+
 async function showStudent(user,c,demo=null){
- const conf=demo?{open:true}:await config(c),list=await works(c);
+ const conf=demo?{open:true}:await config(c),list=demo?demoWorks(c):await works(c);
  const voted=demo?demo.voted: (await getDoc(ref('receipts',user.email.toLowerCase()))).exists();
  let selected=null;
  const p=panel(c+' 班作品展覽');
@@ -31,7 +54,7 @@ async function showStudent(user,c,demo=null){
  const grid=el('div');grid.className='grid';const cards=[];
  for(const w of list.sort(()=>Math.random()-.5)){
   const a=el('article'),poster=el('div','Scratch');poster.className='poster';
-  a.append(poster,el('h3',w.title),btn('觀看作品',()=>play(c,w.id),true));
+  if(demo){poster.textContent=demoIcons[w.demoIndex];poster.style.background=demoColors[w.demoIndex];poster.style.fontSize='56px';}a.append(poster,el('h3',w.title),btn('觀看作品',()=>demo?playDemo(w.demoIndex):play(c,w.id),true));
   const b=btn('選擇作品',()=>{selected=w.id;cards.forEach(x=>x.a.classList.toggle('chosen',x.id===selected));submit.disabled=false;});
   b.disabled=!conf.open||voted;a.append(b);cards.push({id:w.id,a});grid.append(a);
  }
@@ -58,7 +81,7 @@ async function demoClass(c,demo={voted:false}){
  $('status').replaceChildren(el('span','已登入：測試學生（教師模擬）'));
  const p=panel('教學示範模式｜不計入正式票數');
  p.classList.add('notice');
- p.append(el('p','使用本班正式候選作品，模擬已開放投票的學生畫面。不會儲存選票、改變班級開放狀態或消耗學生投票資格。'),
+ p.append(el('p','固定提供10件虛擬校慶示範作品，模擬已開放投票的學生畫面，與正式候選作品完全分離。不會儲存選票、改變班級開放狀態或消耗學生投票資格。'),
  btn('返回教師後台',async()=>{await render(user,c)},true),
  btn('重新示範投票',()=>demoClass(c,{voted:false}),true));
  const nav=panel('請選擇班級');
@@ -154,7 +177,7 @@ function verifyFinal(d){
 let adminView=0,adminBusy=false;
 async function showAdmin(c){
  const view=++adminView;
- $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.6');
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.7');
  const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
  for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
  const d=await freshClass(c);if(view!==adminView)return;
