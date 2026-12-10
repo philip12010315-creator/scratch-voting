@@ -47,31 +47,32 @@ function playDemo(i){
 async function showStudent(user,c,demo=null){
  const conf=demo?{open:true}:await config(c),list=demo?demoWorks(c):await works(c);
  const voted=demo?demo.voted: (await getDoc(ref('receipts',user.email.toLowerCase()))).exists();
- let selected=null;
+ let selected=null,sending=false;
  const p=panel(c+' 班作品展覽');
  p.append(el('p',voted?'你已完成投票。':conf.open?'請選擇一件作品。':'目前尚未開放投票。'));
  if(!list.length)p.append(el('p','本班尚未上傳作品。'));
  const grid=el('div');grid.className='grid';const cards=[];
  for(const w of list.sort(()=>Math.random()-.5)){
   const a=el('article'),poster=el('div','Scratch');poster.className='poster';
-  if(demo){poster.textContent=demoIcons[w.demoIndex];poster.style.background=demoColors[w.demoIndex];poster.style.fontSize='56px';}a.append(poster,el('h3',w.title),btn('觀看作品',()=>demo?playDemo(w.demoIndex):play(c,w.id),true));
-  const b=btn('選擇作品',()=>{selected=w.id;cards.forEach(x=>x.a.classList.toggle('chosen',x.id===selected));submit.disabled=false;});
-  b.disabled=!conf.open||voted;a.append(b);cards.push({id:w.id,a});grid.append(a);
+  if(demo){poster.textContent=demoIcons[w.demoIndex];poster.style.background=demoColors[w.demoIndex];poster.style.fontSize='56px';}a.append(poster,el('h3',w.title),btn('觀看作品',()=>demo?playDemo(w.demoIndex):play(c,w.id,w.revision||'legacy'),true));
+  const b=btn('選擇作品',()=>{if(sending||voted)return;selected=w.id;cards.forEach(x=>x.a.classList.toggle('chosen',x.id===selected));submit.disabled=false;});
+  b.disabled=!conf.open||voted;a.append(b);cards.push({id:w.id,a,b});grid.append(a);
  }
  p.append(grid);
  const submit=btn('確認送出選票',async()=>{
-  if(!selected||!confirm('每人一票，送出後不可更改。'))return;
+  if(sending||voted||!selected||!confirm('每人一票，送出後不可更改。'))return;
   if(demo){
    if(demo.voted)return;
    demo.voted=true;alert('投票成功（教學示範，不列入正式票數）');
    await demoClass(c,demo);return;
   }
-  await runTransaction(db,async tx=>{
-   const b=ref('receipts',user.email.toLowerCase()),s=ref('classes',c),w=ref('classes',c,'works',selected);
+  sending=true;const chosen=selected;cards.forEach(x=>x.b.disabled=true);submit.textContent='正在送出選票…';
+  try{await runTransaction(db,async tx=>{
+   const b=ref('receipts',user.email.toLowerCase()),s=ref('classes',c),w=ref('classes',c,'works',chosen);
    const [old,setting,work]=await Promise.all([tx.get(b),tx.get(s),tx.get(w)]);
    if(old.exists()||!setting.data()?.open||!work.exists())throw Error('已投票、已截止或作品不存在');
-   tx.set(b,{classId:c,choice:selected});tx.set(ref('classes',c,'ballots',user.uid),{choice:selected});
-  });alert('投票成功');await render(user);
+   tx.set(b,{classId:c,choice:chosen});tx.set(ref('classes',c,'ballots',user.uid),{choice:chosen});
+  });}catch(e){sending=false;submit.textContent='確認送出選票';try{const receipt=await getDoc(ref('receipts',user.email.toLowerCase()));if(receipt.exists()){alert('系統已收到您的選票，無須再次投票。');await render(user);return;}}catch{}cards.forEach(x=>x.b.disabled=!conf.open||voted);throw Error('投票未能確認，請檢查網路後重試。若已送出，系統會阻止重複計票。'+(e.message?'（'+e.message+'）':''));}alert('投票成功');await render(user);
  });submit.disabled=true;p.append(submit);$('app').append(p);
 }
 async function demoClass(c,demo={voted:false}){
@@ -89,8 +90,37 @@ async function demoClass(c,demo={voted:false}){
  $('app').replaceChildren(p,nav);
  await showStudent(user,c,demo);
 }
-async function play(c,id){const snap=await getDocs(collection(db,'classes',c,'works',id,'chunks'));const parts=snap.docs.sort((a,b)=>Number(a.id)-Number(b.id)).map(x=>x.data().data);if(!parts.length)throw Error('作品檔案未上傳');const frame=el('iframe');frame.setAttribute('sandbox','allow-scripts');frame.src='./player.html?v=3';frame.onload=()=>frame.contentWindow.postMessage({sb3:parts.join('')},'*');$('stage').replaceChildren(frame);$('player').showModal();}
-
+// Session-only cache: isolated by account and cleared on authentication changes.
+const playbackCache=new Map();let playbackBytes=0,playbackGeneration=0,playbackRequest=0;
+function clearPlaybackCache(){playbackGeneration++;playbackRequest++;playbackCache.clear();playbackBytes=0;}
+function cachePlayback(key,data){if(data.length>32000000)return;while(playbackBytes+data.length>64000000&&playbackCache.size){const k=playbackCache.keys().next().value;playbackBytes-=playbackCache.get(k).length;playbackCache.delete(k);}if(playbackCache.has(key))playbackBytes-=playbackCache.get(key).length;playbackCache.set(key,data);playbackBytes+=data.length;}
+async function play(c,id,revision=null){
+ const user=auth.currentUser;if(!user)throw Error('請先登入');
+ const request=++playbackRequest,generation=playbackGeneration,stage=$('stage'),dialog=$('player');
+ const key=user.uid+':'+c+':'+id+':'+(revision||'legacy');
+ stage.replaceChildren(el('p','正在載入作品…'));if(!dialog.open)dialog.showModal();
+ try{
+  // Only student playback uses cached content; teacher previews always fetch fresh data.
+  const useCache=revision!==null;
+  let data=useCache?playbackCache.get(key):null;
+  if(!data){
+   const snap=await getDocs(collection(db,'classes',c,'works',id,'chunks'));
+   const docs=snap.docs.sort((a,b)=>Number(a.id)-Number(b.id));
+   if(!docs.length||docs.some((d,i)=>d.id!==String(i)||typeof d.data().data!=='string'))throw Error('作品檔案缺失或不完整');
+   data=docs.map(x=>x.data().data).join('');
+   if(generation!==playbackGeneration||auth.currentUser?.uid!==user.uid)return;
+   if(useCache)cachePlayback(key,data);
+  }else{playbackCache.delete(key);playbackCache.set(key,data);}
+  if(request!==playbackRequest||!dialog.open)return;
+  const frame=el('iframe');frame.setAttribute('sandbox','allow-scripts');frame.src='./player.html?v=3';
+  const note=el('p','作品已下載，正在啟動播放器…');
+  frame.onload=()=>{if(request!==playbackRequest||!dialog.open)return;frame.contentWindow.postMessage({sb3:data},'*');note.remove();};
+  stage.replaceChildren(note,frame);
+ }catch(e){
+  if(request!==playbackRequest||!dialog.open)return;
+  stage.replaceChildren(el('p','作品載入失敗：'+(e.message||'請檢查網路連線')),btn('重新載入',()=>play(c,id,revision),true));
+ }
+}
 const fileName=(c,id)=>c+'-'+id+'.sb3';
 const csvSafe=v=>{let t=String(v??'');if(/^[=+\-@\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
 const csvText=rows=>'\ufeff'+rows.map(row=>row.map(csvSafe).join(',')).join('\r\n');
@@ -177,7 +207,7 @@ function verifyFinal(d){
 let adminView=0,adminBusy=false;
 async function showAdmin(c){
  const view=++adminView;
- $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.7');
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.8');
  const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
  for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
  const d=await freshClass(c);if(view!==adminView)return;
@@ -257,7 +287,7 @@ async function showAdmin(c){
    const n=Math.ceil(x.base64.length/600000);
    old.docs.filter(doc=>Number(doc.id)>=n||!/^\d+$/.test(doc.id)).forEach(doc=>batch.delete(doc.ref));
    for(let i=0;i<n;i++)batch.set(ref('classes',c,'works',x.id,'chunks',String(i)),{data:x.base64.slice(i*600000,(i+1)*600000)});
-   batch.set(ref('classes',c,'works',x.id),{title:x.title});
+   batch.set(ref('classes',c,'works',x.id),{title:x.title,revision:crypto.randomUUID()});
    batch.set(ref('classes',c,'scores',x.id),{originalName:x.originalName},{merge:true});
    try{await batch.commit();done++;}catch(e){throw Error('已完成 '+done+' 件；'+x.id+'號上傳失敗：'+e.message+'。請重新整理確認。');}
   }alert('已上傳 '+done+' 件');await showAdmin(c);
@@ -325,6 +355,6 @@ async function showAdmin(c){
  const outStatus=el('p');out.append(outStatus);$('app').append(out);
 }
 async function render(user,adminClass='501'){$('app').replaceChildren();$('status').replaceChildren();if(!user){$('status').append(el('p','請使用學校 Google 信箱登入。'),btn('Google 登入',async()=>{try{await signInWithPopup(auth,new GoogleAuthProvider());}catch(e){const msg=e.code==='auth/popup-blocked'?'瀏覽器封鎖登入視窗，請允許此網站的彈出式視窗後重試。':e.code==='auth/popup-closed-by-user'?'登入視窗已關閉，請重新點擊登入。':(e.code||'登入失敗')+'：'+e.message;const old=$('login-error');if(old)old.remove();const note=el('p',msg);note.id='login-error';note.className='notice';$('status').append(note);}}));return;}$('status').append(el('span','已登入：'+user.email),btn('登出',()=>signOut(auth),true));const a=await getDoc(ref('admins',user.uid));if(a.data()?.enabled===true){await showAdmin(adminClass);return;}if(!user.emailVerified||!user.email?.toLowerCase().endsWith('@student.tsps.tp.edu.tw')){$('app').append(panel('請使用 @student.tsps.tp.edu.tw 學校信箱登入。'));return;}const p=panel('請選擇班級');p.append(el('p','每個學校帳號全系統限投一票，請選擇自己的班級。'));for(const c of classes)p.append(btn(c+' 班',async()=>{$('app').replaceChildren(p);await showStudent(user,c);},true));$('app').append(p);}
-onAuthStateChanged(auth,user=>render(user).catch(e=>say('系統訊息：'+e.message)),e=>say('登入初始化失敗：'+(e.code||e.message)));
+onAuthStateChanged(auth,user=>{clearPlaybackCache();render(user).catch(e=>say('系統訊息：'+e.message));},e=>say('登入初始化失敗：'+(e.code||e.message)));
 }
 </script><script>window.addEventListener('error',e=>{const p=document.getElementById('status');if(p&&p.textContent.includes('登入服務載入中'))p.textContent='登入程式載入失敗：'+(e.message||'請檢查網路連線及 Firebase 服務');},true);</script></body></html>
