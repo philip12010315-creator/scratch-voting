@@ -59,8 +59,8 @@ async function showStudent(user,c,demo=null){
  if(!list.length)p.append(el('p','本班尚未上傳作品。'));
  const grid=el('div');grid.className='grid';const cards=[];
  const aliases=anonymousCodes(c,list);
- p.append(el('p','請依作品內容投票，不需辨識作者。作品代號固定，排列順序隨機。'));
- for(const w of shuffled(list)){
+ p.append(el('p','請依作品內容投票，不需辨識作者。作品依代號 A～J 順序排列。'));
+ for(const w of [...list].sort((a,b)=>aliases.get(a.id).localeCompare(aliases.get(b.id)))){
   const a=el('article'),poster=el('div','Scratch');poster.className='poster';
   if(demo&&!demo.real){poster.textContent=demoIcons[w.demoIndex];poster.style.background=demoColors[w.demoIndex];poster.style.fontSize='56px';}a.append(poster,el('h3',aliases.get(w.id)),btn('觀看作品',()=>demo&&!demo.real?playDemo(w.demoIndex):play(c,w.id,w.revision||'legacy'),true));
   const b=btn('選擇作品',()=>{if(sending||voted)return;selected=w.id;cards.forEach(x=>x.a.classList.toggle('chosen',x.id===selected));submit.disabled=false;});
@@ -234,7 +234,7 @@ function verifyFinal(d){
 let adminView=0,adminBusy=false;
 async function showAdmin(c){
  const view=++adminView;
- $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.11');
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.12');
  const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
  for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
  const d=await freshClass(c);if(view!==adminView)return;
