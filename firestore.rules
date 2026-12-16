@@ -5,6 +5,7 @@ service cloud.firestore {
   function admin(){return signed() && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.enabled == true;}
   function school(){return signed() && request.auth.token.email.lower().matches('^[^@]+@student[.]tsps[.]tp[.]edu[.]tw$');}
   function valid(c){return c in ['501','502','503','504','505','506'];}
+  function viewing(c){return school() && valid(c) && get(/databases/$(database)/documents/classes/$(c)).data.open == true;}
   function receipt(){return /databases/$(database)/documents/receipts/$(request.auth.token.email.lower());}
   function ballot(c){return /databases/$(database)/documents/classes/$(c)/ballots/$(request.auth.uid);}
   function eligible(c,id){return valid(c) && get(/databases/$(database)/documents/classes/$(c)).data.open == true && exists(/databases/$(database)/documents/classes/$(c)/works/$(id));}
@@ -21,9 +22,9 @@ service cloud.firestore {
    allow write: if admin() && valid(c);
    match /scores/{id}{allow read,write: if admin();}
    match /works/{id}{
-    allow read: if admin() || (school() && valid(c));
+    allow read: if admin() || viewing(c);
     allow write: if admin();
-    match /chunks/{part}{allow read: if admin() || (school() && valid(c)); allow write: if admin();}
+    match /chunks/{part}{allow read: if admin() || viewing(c); allow write: if admin();}
    }
    match /ballots/{uid}{
     allow get: if admin() || (school() && request.auth.uid==uid);
