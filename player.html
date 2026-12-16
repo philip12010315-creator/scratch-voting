@@ -8,31 +8,33 @@
 #stage .sc-layers > canvas,#stage .sc-canvas{position:absolute!important;left:0!important;top:0!important;display:block!important;width:100%!important;height:100%!important;margin:0!important;max-width:none!important}
 #stage .sc-scaled-overlays-outer{position:absolute!important;left:0!important;top:0!important}
 </style><div id="controls"><button id="start" disabled>綠旗開始</button><button id="stop" disabled>停止</button></div><p id="status">等待載入作品</p><div id="viewport"><div id="stage"></div></div><script src="https://unpkg.com/@turbowarp/scaffolding@0.3.0/dist/scaffolding-min.js"></script><script>
-let runner;
+let runner,loading=false,ready=false;
 const stage=document.getElementById('stage');
 const viewport=document.getElementById('viewport');
 function fit(){
  const width=Math.max(1,Math.floor(Math.min(viewport.clientWidth,viewport.clientHeight*4/3)));
  stage.style.width=width+'px';
  stage.style.height=Math.floor(width*3/4)+'px';
- if(runner)runner.relayout();
+ if(ready&&runner)runner.relayout();
 }
 new ResizeObserver(fit).observe(viewport);
 fit();
 addEventListener('message',async e=>{
- if(e.source!==parent||typeof e.data?.sb3!=='string')return;
+ if(e.source!==parent||typeof e.data?.sb3!=='string'||loading||ready)return;
+ loading=true;
  try{
   runner=new Scaffolding.Scaffolding();
   runner.width=480;runner.height=360;
   runner.resizeMode='preserve-ratio';
   runner.setup();runner.appendTo(stage);
-  fit();
+  await new Promise(resolve=>requestAnimationFrame(resolve));
   await runner.loadProject(Uint8Array.from(atob(e.data.sb3),c=>c.charCodeAt(0)));
-  document.getElementById('status').textContent='載入完成 · v3';
+  ready=true;document.getElementById('status').textContent='載入完成 · v4';
+  parent.postMessage({playerStatus:'ready'},'*');
   requestAnimationFrame(fit);
   document.getElementById('start').disabled=false;
   document.getElementById('stop').disabled=false;
- }catch(err){document.getElementById('status').textContent='播放器載入失敗：'+err.message;}
+ }catch(err){ready=false;document.getElementById('status').textContent='播放器初始化失敗，請重新載入。';console.error(err);parent.postMessage({playerStatus:'error',detail:String(err.message||err)},'*');}finally{loading=false;}
 });
 document.getElementById('start').onclick=()=>runner.start();
 document.getElementById('stop').onclick=()=>runner.vm.stopAll();
