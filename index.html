@@ -2,11 +2,11 @@
 <html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>再興78｜Scratch人氣票選</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eff4f8;color:#17354b;font:16px system-ui,sans-serif}header{background:white;padding:18px max(20px,calc((100vw - 1100px)/2));font-weight:800}main{max-width:1100px;margin:auto;padding:22px}.hero{padding:42px;border-radius:24px;background:linear-gradient(120deg,#153e65,#227d79);color:white}.hero h1{font-size:clamp(30px,5vw,55px);line-height:1.2;margin:12px 0}.hero small{letter-spacing:2px}.panel{background:white;border:1px solid #dbe4ec;padding:24px;border-radius:18px;margin-top:20px}button{font:inherit;font-weight:650;padding:10px 18px;border:0;border-radius:9px;background:#176d68;color:white;cursor:pointer;margin:4px}button.alt{background:#e9f0f6;color:#204764}button:disabled{opacity:.45;cursor:not-allowed}input,textarea,select{font:inherit;padding:9px;border:1px solid #b8c9d5;border-radius:8px;width:100%;margin:5px 0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:15px}article{border:2px solid #dce6ed;border-radius:15px;padding:14px}article.chosen{border-color:#168477;background:#e9faf4}.poster{aspect-ratio:4/3;background:#e1ebf5;display:grid;place-items:center;border-radius:9px;font-size:28px;font-weight:800;color:#537b95}article button{width:100%;margin:5px 0}.muted{color:#627888}.notice{background:#fff4d8;padding:12px;border-radius:10px}.table{overflow:auto}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:12px;border-bottom:1px solid #e1e8ed;white-space:nowrap}footer{text-align:center;padding:30px;color:#627888}dialog{width:min(740px,95vw);border:0;border-radius:15px;padding:18px}dialog::backdrop{background:#102838bb}iframe{display:block;width:100%;height:min(58vh,520px);border:0}@media(max-width:600px){main{padding:12px}.hero,.panel{padding:20px}}
-</style></head><body><header>再興國小　｜　78週年校慶</header><main><section class="hero"><small>115學年度 · 五年級資訊課</small><h1>讓創意，成為校慶的主角。</h1><p>欣賞同學的 Scratch 動畫，投下你最喜歡的一票。</p></section><section class="panel" id="status">登入服務載入中（V6.14）…</section><div id="app"></div></main><footer>再興國小 · Scratch 動畫設計比賽</footer><dialog id="player"><button class="alt" id="close">關閉播放器</button><div id="stage"></div></dialog>
+</style></head><body><header>再興國小　｜　78週年校慶</header><main><section class="hero"><small>115學年度 · 五年級資訊課</small><h1>讓創意，成為校慶的主角。</h1><p>欣賞同學的 Scratch 動畫，投下你最喜歡的一票。</p></section><section class="panel" id="status">登入服務載入中（V6.15）…</section><div id="app"></div></main><footer>再興國小 · Scratch 動畫設計比賽</footer><dialog id="player"><button class="alt" id="close">關閉播放器</button><div id="stage"></div></dialog>
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import {getFirestore,doc,getDoc,setDoc,collection,getDocs,getDocsFromServer,runTransaction,writeBatch} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+import {getFirestore,doc,getDoc,setDoc,collection,getDocs,getDocsFromServer,getDocFromServer,onSnapshot,runTransaction,writeBatch} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import {firebaseConfig} from './config.js';
 const $=id=>document.getElementById(id), el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 const btn=(text,fn,alt=false)=>{const b=el('button',text);if(alt)b.className='alt';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{b.disabled=false;}};return b;};
@@ -51,7 +51,9 @@ function anonymousCodes(c,list){
 }
 function shuffled(list){const a=[...list];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 async function showStudent(user,c,demo=null){
- const conf=demo?{open:true}:await config(c),list=demo&&!demo.real?demoWorks(c):await works(c);
+ const conf=demo?{open:true}:(await getDocFromServer(ref('classes',c))).data()||{};
+ if(!demo&&(!conf.open||conf.resetting)){const p=panel(c+' 班｜尚未開放投票');p.append(el('p','目前無法觀看作品，請等待老師開放投票。'));$('app').append(p);return;}
+ const list=demo&&!demo.real?demoWorks(c):await works(c);
  const voted=demo?demo.voted: (await getDoc(ref('receipts',user.email.toLowerCase()))).exists();
  let selected=null,sending=false;
  const p=panel(c+' 班作品展覽');
@@ -62,7 +64,7 @@ async function showStudent(user,c,demo=null){
  p.append(el('p','請依作品內容投票，不需辨識作者。作品依代號 A～J 順序排列。'));
  for(const w of [...list].sort((a,b)=>aliases.get(a.id).localeCompare(aliases.get(b.id)))){
   const a=el('article'),poster=el('div','Scratch');poster.className='poster';
-  if(demo&&!demo.real){poster.textContent=demoIcons[w.demoIndex];poster.style.background=demoColors[w.demoIndex];poster.style.fontSize='56px';}a.append(poster,el('h3',aliases.get(w.id)),btn('觀看作品',()=>demo&&!demo.real?playDemo(w.demoIndex):play(c,w.id,w.revision||'legacy'),true));
+  if(demo&&!demo.real){poster.textContent=demoIcons[w.demoIndex];poster.style.background=demoColors[w.demoIndex];poster.style.fontSize='56px';}a.append(poster,el('h3',aliases.get(w.id)),btn('觀看作品',async()=>{if(!demo){const latest=(await getDocFromServer(ref('classes',c))).data();if(!latest?.open||latest.resetting){await render(user);return;}}return demo&&!demo.real?playDemo(w.demoIndex):play(c,w.id,w.revision||'legacy');},true));
   const b=btn('選擇作品',()=>{if(sending||voted)return;selected=w.id;cards.forEach(x=>x.a.classList.toggle('chosen',x.id===selected));submit.disabled=false;});
   b.disabled=!conf.open||voted;a.append(b);cards.push({id:w.id,a,b});grid.append(a);
  }
@@ -278,7 +280,7 @@ function verifyFinal(d){
 let adminView=0,adminBusy=false;
 async function showAdmin(c){
  const view=++adminView;
- $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.14');
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.15');
  const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
  for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
  const d=await freshClass(c);if(view!==adminView)return;
@@ -440,7 +442,8 @@ async function showAdmin(c){
  })));
  const outStatus=el('p');out.append(outStatus);$('app').append(out);
 }
-async function render(user,adminClass='501'){$('app').replaceChildren();$('status').replaceChildren();if(!user){
+let studentWatch=null,studentRender=0;
+async function render(user,adminClass='501'){const view=++studentRender;studentWatch?.();studentWatch=null;$('app').replaceChildren();$('status').replaceChildren();if(!user){
  const domain='student.tsps.tp.edu.tw',status=$('status');
  status.append(el('p','學生請輸入學校帳號前半段，再使用 Google 登入。'));
  const field=el('div');field.style.cssText='display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0';
@@ -468,7 +471,17 @@ async function render(user,adminClass='501'){$('app').replaceChildren();$('statu
  const studentButton=btn('學生 Google 登入',()=>login(true)),teacherButton=btn('教師 Google 登入',()=>login(false),true);
  account.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();login(true);}});
  status.append(studentButton,teacherButton,el('p','密碼仍由 Google 官方登入視窗驗證；請確認選擇自己的學校帳號。'));
- return;}$('status').append(el('span','已登入：'+user.email),btn('登出',()=>signOut(auth),true));const a=await getDoc(ref('admins',user.uid));if(a.data()?.enabled===true){await showAdmin(adminClass);return;}if(!user.emailVerified||!user.email?.toLowerCase().endsWith('@student.tsps.tp.edu.tw')){$('app').append(panel('請使用 @student.tsps.tp.edu.tw 學校信箱登入。'));return;}const p=panel('請選擇班級');p.append(el('p','每個學校帳號全系統限投一票，請選擇自己的班級。'));for(const c of classes)p.append(btn(c+' 班',async()=>{$('app').replaceChildren(p);await showStudent(user,c);},true));$('app').append(p);}
+ return;}$('status').append(el('span','已登入：'+user.email),btn('登出',()=>signOut(auth),true));const a=await getDoc(ref('admins',user.uid));if(a.data()?.enabled===true){await showAdmin(adminClass);return;}if(!user.emailVerified||!user.email?.toLowerCase().endsWith('@student.tsps.tp.edu.tw')){$('app').append(panel('請使用 @student.tsps.tp.edu.tw 學校信箱登入。'));return;}const p=panel('請選擇班級');p.append(el('p','每個學校帳號全系統限投一票，請選擇自己的班級。'));const notice=el('p','正在確認開放班級…');p.append(notice);
+ const nav=el('div');p.append(nav);$('app').append(p);
+ let chosen=null,loading=false;const states=new Map(),unsubs=[];
+ function hideWorks(){chosen=null;clearPlaybackCache();if($('player').open)$('player').close();$('stage').replaceChildren();$('app').replaceChildren(p);}
+ function draw(){if(view!==studentRender)return;nav.replaceChildren();const open=classes.filter(c=>states.get(c)===true);
+ notice.textContent=open.length?'請選擇目前已開放投票的班級。':'目前尚未開放投票，請等待老師通知。';
+ for(const c of classes){const b=btn(c+' 班'+(states.get(c)===true?'':'（未開放）'),async()=>{if(loading||states.get(c)!==true||view!==studentRender)return;loading=true;chosen=c;$('app').replaceChildren(p);try{await showStudent(user,c);if(view!==studentRender||chosen!==c||states.get(c)!==true){if(view===studentRender)hideWorks();}}catch(e){if(view===studentRender){hideWorks();alert('目前無法載入作品，請確認老師已開放投票。');}}finally{loading=false;}},true);b.disabled=states.get(c)!==true;nav.append(b);}
+ }
+ studentWatch=()=>unsubs.forEach(fn=>fn());
+ for(const c of classes)unsubs.push(onSnapshot(ref('classes',c),{includeMetadataChanges:true},snap=>{if(view!==studentRender)return;const d=snap.data();states.set(c,!snap.metadata.fromCache&&d?.open===true&&!d.resetting);if(chosen===c&&states.get(c)!==true)hideWorks();draw();},()=>{if(view!==studentRender)return;states.set(c,false);if(chosen===c)hideWorks();draw();}));
+}
 onAuthStateChanged(auth,user=>{clearPlaybackCache();render(user).catch(e=>say('系統訊息：'+e.message));},e=>say('登入初始化失敗：'+(e.code||e.message)));
 }
 </script><script>window.addEventListener('error',e=>{const p=document.getElementById('status');if(p&&p.textContent.includes('登入服務載入中'))p.textContent='登入程式載入失敗：'+(e.message||'請檢查網路連線及 Firebase 服務');},true);</script></body></html>
