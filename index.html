@@ -6,7 +6,7 @@
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import {getFirestore,doc,getDoc,setDoc,collection,getDocs,runTransaction,writeBatch} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+import {getFirestore,doc,getDoc,setDoc,collection,getDocs,getDocsFromServer,runTransaction,writeBatch} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import {firebaseConfig} from './config.js';
 const $=id=>document.getElementById(id), el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 const btn=(text,fn,alt=false)=>{const b=el('button',text);if(alt)b.className='alt';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{b.disabled=false;}};return b;};
@@ -152,8 +152,8 @@ const fileName=(c,id)=>c+'-'+id+'.sb3';
 const csvSafe=v=>{let t=String(v??'');if(/^[=+\-@\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
 const csvText=rows=>'\ufeff'+rows.map(row=>row.map(csvSafe).join(',')).join('\r\n');
 function download(blob,name){const a=el('a');const url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
-async function bytesFor(c,id){
- const snap=await getDocs(collection(db,'classes',c,'works',id,'chunks'));
+async function bytesFor(c,id,server=false){
+ const path=collection(db,'classes',c,'works',id,'chunks');const snap=await (server?getDocsFromServer(path):getDocs(path));
  const docs=snap.docs.sort((a,b)=>Number(a.id)-Number(b.id));
  if(!docs.length||docs.some((d,i)=>d.id!==String(i)||typeof d.data().data!=='string'))throw Error(id+'號作品檔案缺失');
  const data=Uint8Array.from(atob(docs.map(x=>x.data().data).join('')),x=>x.charCodeAt(0));
@@ -215,6 +215,50 @@ async function zipCandidates(file){
  return result;
 }
 
+
+async function inspectSB3(data){
+ const u=data instanceof Uint8Array?data:new Uint8Array(data),v=new DataView(u.buffer,u.byteOffset,u.byteLength);
+ if(u.length<22||u.length>3000000)throw Error('SB3 大小不符規定');
+ let end=-1;for(let i=u.length-22;i>=Math.max(0,u.length-65557);i--){if(v.getUint32(i,true)===0x06054b50&&i+22+v.getUint16(i+20,true)===u.length){end=i;break;}}
+ if(end<0)throw Error('SB3 ZIP 目錄缺失');
+ const count=v.getUint16(end+10,true),start=v.getUint32(end+16,true),size=v.getUint32(end+12,true);
+ if(v.getUint16(end+4,true)||v.getUint16(end+6,true)||v.getUint16(end+8,true)!==count||count>3000||start+size>end)throw Error('SB3 ZIP 目錄不支援');
+ const entries=new Map();let p=start,total=0;
+ for(let i=0;i<count;i++){
+  if(p+46>start+size||v.getUint32(p,true)!==0x02014b50)throw Error('SB3 目錄損毀');
+  const flags=v.getUint16(p+8,true),method=v.getUint16(p+10,true),crc=v.getUint32(p+16,true),packed=v.getUint32(p+20,true),length=v.getUint32(p+24,true),nl=v.getUint16(p+28,true),xl=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),off=v.getUint32(p+42,true);
+  if(p+46+nl+xl+cl>start+size||off+30>start||v.getUint32(off,true)!==0x04034b50||flags&1||![0,8].includes(method))throw Error('SB3 素材標頭或壓縮格式異常');
+  const name=new TextDecoder().decode(u.subarray(p+46,p+46+nl)),at=off+30+v.getUint16(off+26,true)+v.getUint16(off+28,true);
+  p+=46+nl+xl+cl;total+=length;
+  if(at+packed>start||total>120000000||length>40000000||entries.has(name))throw Error('SB3 素材大小或目錄異常');
+  entries.set(name,{method,crc,packed,length,at});
+ }
+ async function extract(name){
+  const e=entries.get(name);if(!e)throw Error('缺少素材 '+name);
+  let out=u.subarray(e.at,e.at+e.packed);
+  if(e.method===8){
+   const reader=new Blob([out]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(),parts=[];let n=0;
+   try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>e.length)throw Error('素材解壓縮超出宣告大小');parts.push(value);}}finally{await reader.cancel().catch(()=>{});}
+   out=new Uint8Array(n);let at=0;for(const part of parts){out.set(part,at);at+=part.length;}
+  }
+  if(out.length!==e.length||crc32(out)!==e.crc)throw Error('素材完整性錯誤 '+name);
+  return out;
+ }
+ let project;try{project=JSON.parse(new TextDecoder().decode(await extract('project.json')));}catch(e){throw Error('project.json 無法讀取：'+e.message);}
+ if(!Array.isArray(project.targets)||!project.targets.some(t=>t.isStage===true))throw Error('缺少 Scratch 舞台');
+ const assets=new Set(),warnings=[];
+ for(const t of project.targets){for(const a of [...(t.costumes||[]),...(t.sounds||[])]){
+  const name=a.md5ext||(a.assetId&&a.dataFormat?a.assetId+'.'+a.dataFormat:'');
+  if(!name)throw Error('素材識別資訊缺失');assets.add(name);
+ }}
+ for(const name of assets)await extract(name);
+ if(project.extensions?.length)warnings.push('擴充功能：'+project.extensions.join('、')+'，須實際播放確認');
+ return {assets:assets.size,warnings};
+}
+async function sha256(data){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('');}
+const acceptance=new Map();
+function acceptanceKey(c,w){return c+':'+w.id+':'+(w.revision||'legacy');}
+
 async function freshClass(c){
  const conf=await config(c),list=await works(c);
  for(const w of list){const score=await getDoc(ref('classes',c,'scores',w.id));w.score=score.data()?.score??w.score??null;w.rank=score.data()?.rank??null;w.student=score.data()?.student??'';}
@@ -234,7 +278,7 @@ function verifyFinal(d){
 let adminView=0,adminBusy=false;
 async function showAdmin(c){
  const view=++adminView;
- $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.12');
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.13');
  const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
  for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
  const d=await freshClass(c);if(view!==adminView)return;
@@ -251,6 +295,7 @@ async function showAdmin(c){
   if(!now.conf.open&&now.list.length!==10)throw Error('須先備妥10件作品');
   if(!now.conf.open&&now.conf.popularConfirmed)throw Error('人氣獎已確認，不可重新開放');
   if(!now.conf.open){for(const other of classes)if(other!==c&&(await config(other)).open)throw Error(other+'班仍開放投票，請先截止');}
+  if(!now.conf.open){const issues=now.list.filter(w=>{const r=acceptance.get(acceptanceKey(c,w));return !r?.file?.startsWith('正常')||r.play!=='正常';});if(issues.length&&!confirm('尚有 '+issues.length+' 件未完成本次安全驗收（含異常或待測）。仍要繼續開放？建議先完成驗收。'))return;}
   if(!confirm(now.conf.open?'確認截止投票？':'確認開放本班投票？開放後作品將鎖定。'))return;
   await setDoc(ref('classes',c),{open:!now.conf.open,everOpened:true},{merge:true});await showAdmin(c);
  }),true));
@@ -299,8 +344,9 @@ async function showAdmin(c){
    const id=x.seat.value.trim().padStart(2,'0');
    if(x.wrong||!/^\d{2}$/.test(id)||id==='00'||!x.title.value.trim()||!x.f.name.toLowerCase().endsWith('.sb3')||x.f.size>3000000)throw Error('請檢查 '+x.f.name+' 的班級、座號、作品名稱及檔案大小');
    const arr=new Uint8Array(await x.f.arrayBuffer());if(arr[0]!==80||arr[1]!==75||arr[2]!==3||arr[3]!==4)throw Error('不是有效ZIP格式：'+x.f.name);
+   status.textContent='正在檢查 '+x.f.name+' 的程式與素材…';try{await inspectSB3(arr);}catch(e){throw Error(x.f.name+'：'+e.message);}const digest=await sha256(arr);
    const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(x.f);});
-   parsed.push({id,title:x.title.value.trim(),base64,originalName:x.f.name});
+   parsed.push({id,title:x.title.value.trim(),base64,originalName:x.f.name,digest});
   }
   if(new Set(parsed.map(x=>x.id)).size!==parsed.length)throw Error('座號重複');
   const final=[...now.list.filter(w=>!parsed.some(x=>x.id===w.id)),...parsed];
@@ -315,11 +361,22 @@ async function showAdmin(c){
    const n=Math.ceil(x.base64.length/600000);
    old.docs.filter(doc=>Number(doc.id)>=n||!/^\d+$/.test(doc.id)).forEach(doc=>batch.delete(doc.ref));
    for(let i=0;i<n;i++)batch.set(ref('classes',c,'works',x.id,'chunks',String(i)),{data:x.base64.slice(i*600000,(i+1)*600000)});
-   batch.set(ref('classes',c,'works',x.id),{title:x.title,revision:crypto.randomUUID()});
+   batch.set(ref('classes',c,'works',x.id),{title:x.title,revision:crypto.randomUUID(),sha256:x.digest});
    batch.set(ref('classes',c,'scores',x.id),{originalName:x.originalName},{merge:true});
-   try{await batch.commit();done++;}catch(e){throw Error('已完成 '+done+' 件；'+x.id+'號上傳失敗：'+e.message+'。請重新整理確認。');}
+   try{await batch.commit();status.textContent='正在確認 '+x.id+' 號雲端檔案…';if(await sha256(await bytesFor(c,x.id,true))!==x.digest)throw Error('雲端檔案與原始檔不一致');done++;}catch(e){throw Error('已完成 '+done+' 件；'+x.id+'號上傳失敗：'+e.message+'。請重新整理確認。');}
   }alert('已上傳 '+done+' 件');await showAdmin(c);
  })));if(locked)u.lastChild.disabled=true;$('app').append(u);
+ const qa=panel(c+' 班｜作品安全驗收');
+ const qaStatus=el('p','請先檢查全部雲端檔案，再逐件使用學生視角播放。驗收紀錄保留在目前網頁，重新整理後須重新確認。');qa.append(qaStatus);
+ const qaTable=el('div');qa.append(qaTable);
+ function drawQA(){qaTable.replaceChildren();for(const w of orderRank(list)){
+  const key=acceptanceKey(c,w),record=acceptance.get(key)||{},line=el('div');line.style.cssText='padding:6px;border-bottom:1px solid #dbe4ec';
+  line.append(el('span',w.id+'號｜檔案：'+(record.file||'待檢查')+'｜播放：'+(record.play||'待驗收')+' '));
+  line.append(btn('播放',()=>play(c,w.id),true),btn('確認播放正常',()=>{const old=acceptance.get(key)||{};if(!confirm('已實際觀看並確認 '+w.id+' 號動畫及互動正常？'))return;acceptance.set(key,{...old,play:'正常'});drawQA();},true),btn('標記異常',()=>{acceptance.set(key,{...acceptance.get(key),play:'異常'});drawQA();},true));qaTable.append(line);
+ }}
+ qa.append(btn('檢查全部雲端作品',task(async()=>{const latest=await freshClass(c);if(latest.list.map(w=>acceptanceKey(c,w)).sort().join('|')!==list.map(w=>acceptanceKey(c,w)).sort().join('|'))throw Error('作品已更新，請重新整理');
+ let ok=0;for(const w of list){const key=acceptanceKey(c,w);qaStatus.textContent='檢查 '+w.id+' 號…';try{const data=await bytesFor(c,w.id,true);const info=await inspectSB3(data);if(w.sha256&&await sha256(data)!==w.sha256)throw Error('與上傳原始檔不一致');acceptance.set(key,{...acceptance.get(key),file:'正常'+(w.sha256?'（雜湊一致）':'（舊檔無原始雜湊）')+(info.warnings.length?'；'+info.warnings.join('；'):'')});ok++;}catch(e){acceptance.set(key,{...acceptance.get(key),file:'異常：'+e.message});}drawQA();}
+ qaStatus.textContent='雲端檢查完成：'+ok+'/'+list.length+' 件正常。仍須實際播放驗收。';})));drawQA();$('app').append(qa);
  const t=panel('各班入選作品與票數');
  t.append(btn('重新整理票數',()=>showAdmin(c),true));
  const deleteAll=btn('一鍵刪除本班所有作品',task(async()=>{
