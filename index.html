@@ -45,7 +45,7 @@ function playDemo(i){
 }
 
 async function showStudent(user,c,demo=null){
- const conf=demo?{open:true}:await config(c),list=demo?demoWorks(c):await works(c);
+ const conf=demo?{open:true}:await config(c),list=demo&&!demo.real?demoWorks(c):await works(c);
  const voted=demo?demo.voted: (await getDoc(ref('receipts',user.email.toLowerCase()))).exists();
  let selected=null,sending=false;
  const p=panel(c+' 班作品展覽');
@@ -54,7 +54,7 @@ async function showStudent(user,c,demo=null){
  const grid=el('div');grid.className='grid';const cards=[];
  for(const w of list.sort(()=>Math.random()-.5)){
   const a=el('article'),poster=el('div','Scratch');poster.className='poster';
-  if(demo){poster.textContent=demoIcons[w.demoIndex];poster.style.background=demoColors[w.demoIndex];poster.style.fontSize='56px';}a.append(poster,el('h3',w.title),btn('觀看作品',()=>demo?playDemo(w.demoIndex):play(c,w.id,w.revision||'legacy'),true));
+  if(demo&&!demo.real){poster.textContent=demoIcons[w.demoIndex];poster.style.background=demoColors[w.demoIndex];poster.style.fontSize='56px';}a.append(poster,el('h3',w.title),btn('觀看作品',()=>demo&&!demo.real?playDemo(w.demoIndex):play(c,w.id,w.revision||'legacy'),true));
   const b=btn('選擇作品',()=>{if(sending||voted)return;selected=w.id;cards.forEach(x=>x.a.classList.toggle('chosen',x.id===selected));submit.disabled=false;});
   b.disabled=!conf.open||voted;a.append(b);cards.push({id:w.id,a,b});grid.append(a);
  }
@@ -63,7 +63,7 @@ async function showStudent(user,c,demo=null){
   if(sending||voted||!selected||!confirm('每人一票，送出後不可更改。'))return;
   if(demo){
    if(demo.voted)return;
-   demo.voted=true;alert('投票成功（教學示範，不列入正式票數）');
+   demo.voted=true;alert(demo.real?'投票測試成功（正式作品驗收，不列入正式票數）':'投票成功（教學示範，不列入正式票數）');
    await demoClass(c,demo);return;
   }
   sending=true;const chosen=selected;cards.forEach(x=>x.b.disabled=true);submit.textContent='正在送出選票…';
@@ -77,14 +77,14 @@ async function showStudent(user,c,demo=null){
 }
 async function demoClass(c,demo={voted:false}){
  const user=auth.currentUser;
- if(!user||!(await getDoc(ref('admins',user.uid))).data()?.enabled)throw Error('僅教師可使用教學示範');
+ if(!user||(await getDoc(ref('admins',user.uid))).data()?.enabled!==true)throw Error('僅教師可使用學生視角測試');
  ++adminView;
  $('status').replaceChildren(el('span','已登入：測試學生（教師模擬）'));
- const p=panel('教學示範模式｜不計入正式票數');
+ const p=panel(demo.real?'正式作品驗收模式｜不計入正式票數':'教學示範模式｜不計入正式票數');
  p.classList.add('notice');
- p.append(el('p','固定提供10件虛擬校慶示範作品，模擬已開放投票的學生畫面，與正式候選作品完全分離。不會儲存選票、改變班級開放狀態或消耗學生投票資格。'),
+ p.append(el('p',demo.real?'讀取本班真正的候選作品，使用正式學生播放器及暫存機制。即使尚未開放投票，也可以測試選擇及送出。選票僅為模擬，不會寫入資料庫。':'固定提供10件虛擬校慶示範作品，模擬已開放投票的學生畫面，與正式候選作品完全分離。不會儲存選票、改變班級開放狀態或消耗學生投票資格。'),
  btn('返回教師後台',async()=>{await render(user,c)},true),
- btn('重新示範投票',()=>demoClass(c,{voted:false}),true));
+ btn(demo.real?'重新測試投票':'重新示範投票',()=>demoClass(c,{voted:false,real:!!demo.real}),true));
  const nav=panel('請選擇班級');
  for(const n of classes)nav.append(btn(n+' 班',()=>demoClass(n,demo),n!==c));
  $('app').replaceChildren(p,nav);
@@ -207,7 +207,7 @@ function verifyFinal(d){
 let adminView=0,adminBusy=false;
 async function showAdmin(c){
  const view=++adminView;
- $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.8');
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.9');
  const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
  for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
  const d=await freshClass(c);if(view!==adminView)return;
@@ -217,6 +217,7 @@ async function showAdmin(c){
  r.append(el('p','候選 '+list.length+'/10　｜　已投票 '+ballots.length+' 人　｜　'+(conf.open?'開放中':'已關閉')));
  r.append(el('p','學生資格：@student.tsps.tp.edu.tw；無需名冊。'));
  r.append(btn('模擬學生投票（教學示範）',()=>{if(adminBusy)throw Error('作業進行中');return demoClass(c);},true));
+ r.append(btn('正式作品驗收（學生視角）',()=>{if(adminBusy)throw Error('作業進行中');return demoClass(c,{voted:false,real:true});},true));
  r.append(btn(conf.open?'截止投票':'開放投票',task(async()=>{
   const now=await freshClass(c);
   if(now.conf.resetting)throw Error('重置尚未完成，請先重新執行重置');
