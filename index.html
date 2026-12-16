@@ -44,6 +44,12 @@ function playDemo(i){
  stage.append(controls,canvas);draw();$('player').showModal();
 }
 
+// Stable display aliases for the same candidate set; independent of viewing order.
+function anonymousCodes(c,list){
+ const hash=id=>{let h=2166136261;for(const ch of 'scratch-anon-v1:'+c+':'+id){h=Math.imul(h^ch.charCodeAt(0),16777619);}h^=h>>>16;h=Math.imul(h,0x7feb352d);h^=h>>>15;h=Math.imul(h,0x846ca68b);return (h^(h>>>16))>>>0;};
+ return new Map([...list].sort((a,b)=>hash(a.id)-hash(b.id)||a.id.localeCompare(b.id)).map((w,i)=>[w.id,'作品 '+String.fromCharCode(65+i)]));
+}
+function shuffled(list){const a=[...list];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 async function showStudent(user,c,demo=null){
  const conf=demo?{open:true}:await config(c),list=demo&&!demo.real?demoWorks(c):await works(c);
  const voted=demo?demo.voted: (await getDoc(ref('receipts',user.email.toLowerCase()))).exists();
@@ -52,15 +58,17 @@ async function showStudent(user,c,demo=null){
  p.append(el('p',voted?'你已完成投票。':conf.open?'請選擇一件作品。':'目前尚未開放投票。'));
  if(!list.length)p.append(el('p','本班尚未上傳作品。'));
  const grid=el('div');grid.className='grid';const cards=[];
- for(const w of list.sort(()=>Math.random()-.5)){
+ const aliases=anonymousCodes(c,list);
+ p.append(el('p','請依作品內容投票，不需辨識作者。作品代號固定，排列順序隨機。'));
+ for(const w of shuffled(list)){
   const a=el('article'),poster=el('div','Scratch');poster.className='poster';
-  if(demo&&!demo.real){poster.textContent=demoIcons[w.demoIndex];poster.style.background=demoColors[w.demoIndex];poster.style.fontSize='56px';}a.append(poster,el('h3',w.title),btn('觀看作品',()=>demo&&!demo.real?playDemo(w.demoIndex):play(c,w.id,w.revision||'legacy'),true));
+  if(demo&&!demo.real){poster.textContent=demoIcons[w.demoIndex];poster.style.background=demoColors[w.demoIndex];poster.style.fontSize='56px';}a.append(poster,el('h3',aliases.get(w.id)),btn('觀看作品',()=>demo&&!demo.real?playDemo(w.demoIndex):play(c,w.id,w.revision||'legacy'),true));
   const b=btn('選擇作品',()=>{if(sending||voted)return;selected=w.id;cards.forEach(x=>x.a.classList.toggle('chosen',x.id===selected));submit.disabled=false;});
   b.disabled=!conf.open||voted;a.append(b);cards.push({id:w.id,a,b});grid.append(a);
  }
  p.append(grid);
  const submit=btn('確認送出選票',async()=>{
-  if(sending||voted||!selected||!confirm('每人一票，送出後不可更改。'))return;
+  if(sending||voted||!selected||!confirm('確認投給 '+aliases.get(selected)+'？每人一票，送出後不可更改。'))return;
   if(demo){
    if(demo.voted)return;
    demo.voted=true;alert(demo.real?'投票測試成功（正式作品驗收，不列入正式票數）':'投票成功（教學示範，不列入正式票數）');
@@ -217,7 +225,7 @@ async function freshClass(c){
 }
 function orderRank(list){return [...list].sort((a,b)=>(a.rank??999)-(b.rank??999)||(b.score??-1)-(a.score??-1)||a.id.localeCompare(b.id));}
 function reportRows(c,d){
- return [['班級','座號','姓名（若有）','作品名稱','原始票數','人氣獎','SB3檔名'],...orderRank(d.list).map((w,i)=>[c,w.id,w.student,w.title,w.votes,(d.conf.popularConfirmed===true&&(d.conf.popular||[]).includes(w.id))?'人氣獎':'',fileName(c,w.id)])];
+ return [['班級','作品代號','座號','姓名（若有）','作品名稱','原始票數','人氣獎','SB3檔名'],...orderRank(d.list).map((w,i)=>[c,anonymousCodes(c,d.list).get(w.id),w.id,w.student,w.title,w.votes,(d.conf.popularConfirmed===true&&(d.conf.popular||[]).includes(w.id))?'人氣獎':'',fileName(c,w.id)])];
 }
 function verifyFinal(d){
  if(d.conf.resetting||d.conf.open||d.list.length!==10||d.conf.popularConfirmed!==true||!Array.isArray(d.conf.popular)||d.conf.popular.length!==2||new Set(d.conf.popular).size!==2||d.conf.popular.some(id=>!d.list.some(w=>w.id===id)))throw Error('請先截止投票、備妥10件作品並確認兩名人氣獎');
@@ -226,7 +234,7 @@ function verifyFinal(d){
 let adminView=0,adminBusy=false;
 async function showAdmin(c){
  const view=++adminView;
- $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.10');
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.11');
  const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
  for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
  const d=await freshClass(c);if(view!==adminView)return;
@@ -336,9 +344,10 @@ async function showAdmin(c){
  t.append(deleteAll,el('p','批次清除只影響目前班級，刪除後無法復原。曾開放投票的班級須先截止並重置投票。'));
 
  const table=el('table'),head=el('tr');
- ['座號','姓名','作品','原始票數','人氣獎','操作'].forEach(v=>head.append(el('th',v)));table.append(head);
+ ['作品代號','座號','姓名','作品','原始票數','人氣獎','操作'].forEach(v=>head.append(el('th',v)));table.append(head);
+ const aliases=anonymousCodes(c,list);
  for(const w of orderRank(list)){
-  const tr=el('tr');[w.id,w.student,w.title,w.votes,conf.popularConfirmed&&(conf.popular||[]).includes(w.id)?'人氣獎':'—'].forEach(v=>tr.append(el('td',v)));
+  const tr=el('tr');[aliases.get(w.id),w.id,w.student,w.title,w.votes,conf.popularConfirmed&&(conf.popular||[]).includes(w.id)?'人氣獎':'—'].forEach(v=>tr.append(el('td',v)));
   const td=el('td');td.append(btn('預覽',()=>play(c,w.id),true),btn('下載SB3',task(async()=>download(new Blob([await bytesFor(c,w.id)],{type:'application/octet-stream'}),fileName(c,w.id))),true));
   if(!locked)td.append(btn('刪除',task(async()=>{
    if(!confirm('刪除 '+w.id+' 號作品？'))return;
