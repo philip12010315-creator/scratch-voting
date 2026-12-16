@@ -2,7 +2,7 @@
 <html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>再興78｜Scratch人氣票選</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eff4f8;color:#17354b;font:16px system-ui,sans-serif}header{background:white;padding:18px max(20px,calc((100vw - 1100px)/2));font-weight:800}main{max-width:1100px;margin:auto;padding:22px}.hero{padding:42px;border-radius:24px;background:linear-gradient(120deg,#153e65,#227d79);color:white}.hero h1{font-size:clamp(30px,5vw,55px);line-height:1.2;margin:12px 0}.hero small{letter-spacing:2px}.panel{background:white;border:1px solid #dbe4ec;padding:24px;border-radius:18px;margin-top:20px}button{font:inherit;font-weight:650;padding:10px 18px;border:0;border-radius:9px;background:#176d68;color:white;cursor:pointer;margin:4px}button.alt{background:#e9f0f6;color:#204764}button:disabled{opacity:.45;cursor:not-allowed}input,textarea,select{font:inherit;padding:9px;border:1px solid #b8c9d5;border-radius:8px;width:100%;margin:5px 0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:15px}article{border:2px solid #dce6ed;border-radius:15px;padding:14px}article.chosen{border-color:#168477;background:#e9faf4}.poster{aspect-ratio:4/3;background:#e1ebf5;display:grid;place-items:center;border-radius:9px;font-size:28px;font-weight:800;color:#537b95}article button{width:100%;margin:5px 0}.muted{color:#627888}.notice{background:#fff4d8;padding:12px;border-radius:10px}.table{overflow:auto}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:12px;border-bottom:1px solid #e1e8ed;white-space:nowrap}footer{text-align:center;padding:30px;color:#627888}dialog{width:min(740px,95vw);border:0;border-radius:15px;padding:18px}dialog::backdrop{background:#102838bb}iframe{display:block;width:100%;height:min(58vh,520px);border:0}@media(max-width:600px){main{padding:12px}.hero,.panel{padding:20px}}
-</style></head><body><header>再興國小　｜　78週年校慶</header><main><section class="hero"><small>115學年度 · 五年級資訊課</small><h1>讓創意，成為校慶的主角。</h1><p>欣賞同學的 Scratch 動畫，投下你最喜歡的一票。</p></section><section class="panel" id="status">登入服務載入中（V6.15）…</section><div id="app"></div></main><footer>再興國小 · Scratch 動畫設計比賽</footer><dialog id="player"><button class="alt" id="close">關閉播放器</button><div id="stage"></div></dialog>
+</style></head><body><header>再興國小　｜　78週年校慶</header><main><section class="hero"><small>115學年度 · 五年級資訊課</small><h1>讓創意，成為校慶的主角。</h1><p>欣賞同學的 Scratch 動畫，投下你最喜歡的一票。</p></section><section class="panel" id="status">登入服務載入中（V6.16）…</section><div id="app"></div></main><footer>再興國小 · Scratch 動畫設計比賽</footer><dialog id="player"><button class="alt" id="close">關閉播放器</button><div id="stage"></div></dialog>
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
@@ -54,7 +54,7 @@ async function showStudent(user,c,demo=null){
  const conf=demo?{open:true}:(await getDocFromServer(ref('classes',c))).data()||{};
  if(!demo&&(!conf.open||conf.resetting)){const p=panel(c+' 班｜尚未開放投票');p.append(el('p','目前無法觀看作品，請等待老師開放投票。'));$('app').append(p);return;}
  const list=demo&&!demo.real?demoWorks(c):await works(c);
- const voted=demo?demo.voted: (await getDoc(ref('receipts',user.email.toLowerCase()))).exists();
+ const voted=demo?demo.voted: (await getDocFromServer(ref('receipts',user.email.toLowerCase()))).exists();
  let selected=null,sending=false;
  const p=panel(c+' 班作品展覽');
  p.append(el('p',voted?'你已完成投票。':conf.open?'請選擇一件作品。':'目前尚未開放投票。'));
@@ -280,7 +280,7 @@ function verifyFinal(d){
 let adminView=0,adminBusy=false;
 async function showAdmin(c){
  const view=++adminView;
- $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.15');
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.16');
  const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
  for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
  const d=await freshClass(c);if(view!==adminView)return;
@@ -307,14 +307,14 @@ async function showAdmin(c){
   if(prompt('警告：將永久清除 '+c+' 班全部選票、投票資格紀錄及人氣獎，保留作品。請輸入班級 '+c+' 確認')!==c)return;
   // Mark reset in progress before deleting anything. A failed reset can be retried.
   await setDoc(ref('classes',c),{open:false,resetting:true},{merge:true});
-  const receipts=await getDocs(collection(db,'receipts'));
-  const ballots=await getDocs(collection(db,'classes',c,'ballots'));
+  const receipts=await getDocsFromServer(collection(db,'receipts'));
+  const ballots=await getDocsFromServer(collection(db,'classes',c,'ballots'));
   const targets=[...receipts.docs.filter(x=>x.data().classId===c),...ballots.docs];
   for(let i=0;i<targets.length;i+=400){
    const batch=writeBatch(db);targets.slice(i,i+400).forEach(x=>batch.delete(x.ref));await batch.commit();
   }
-  const remainingReceipts=await getDocs(collection(db,'receipts'));
-  const remainingBallots=await getDocs(collection(db,'classes',c,'ballots'));
+  const remainingReceipts=await getDocsFromServer(collection(db,'receipts'));
+  const remainingBallots=await getDocsFromServer(collection(db,'classes',c,'ballots'));
   if(remainingBallots.size||remainingReceipts.docs.some(x=>x.data().classId===c))throw Error('重置尚未完成，請再次執行');
   await setDoc(ref('classes',c),{open:false,resetting:false,everOpened:false,popularConfirmed:false,popular:[],top:[]},{merge:true});
   alert(c+'班投票已歸零，作品保留，學生可於再次開放後重新投票。');await showAdmin(c);
