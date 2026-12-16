@@ -112,10 +112,29 @@ async function play(c,id,revision=null){
    if(useCache)cachePlayback(key,data);
   }else{playbackCache.delete(key);playbackCache.set(key,data);}
   if(request!==playbackRequest||!dialog.open)return;
-  const frame=el('iframe');frame.setAttribute('sandbox','allow-scripts');frame.src='./player.html?v=3';
-  const note=el('p','作品已下載，正在啟動播放器…');
-  frame.onload=()=>{if(request!==playbackRequest||!dialog.open)return;frame.contentWindow.postMessage({sb3:data},'*');note.remove();};
-  stage.replaceChildren(note,frame);
+  function launch(attempt=0){
+   if(request!==playbackRequest||!dialog.open)return;
+   const frame=el('iframe');frame.setAttribute('sandbox','allow-scripts');frame.src='./player.html?v=4';
+   const note=el('p',attempt?'播放器重新啟動中…':'作品已下載，正在啟動播放器…');
+   let settled=false,timer,observer;
+   const active=()=>request===playbackRequest&&dialog.open&&frame.isConnected;
+   function cleanup(){clearTimeout(timer);window.removeEventListener('message',receive);dialog.removeEventListener('close',cleanup);observer?.disconnect();}
+   function fail(detail){if(settled)return;settled=true;cleanup();if(!active())return;console.warn('Scratch player',c,id,detail);
+    if(attempt===0){launch(1);return;}
+    stage.replaceChildren(el('p','播放器暫時無法啟動，請重新載入作品。'),btn('重新啟動播放器',()=>launch(0),true),btn('重新下載作品',()=>{if(playbackCache.has(key)){playbackBytes-=playbackCache.get(key).length;playbackCache.delete(key);}return play(c,id,revision);},true));
+   }
+   function receive(e){if(e.source!==frame.contentWindow||!active()||settled)return;
+    if(e.data?.playerStatus==='ready'){settled=true;cleanup();note.remove();}
+    else if(e.data?.playerStatus==='error')fail(e.data.detail);
+   }
+   window.addEventListener('message',receive);dialog.addEventListener('close',cleanup,{once:true});
+   frame.onload=()=>{if(active()&&!settled)frame.contentWindow.postMessage({sb3:data},'*');};
+   frame.onerror=()=>fail('iframe load error');
+   stage.replaceChildren(note,frame);
+   observer=new MutationObserver(()=>{if(!active())cleanup();});observer.observe(stage,{childList:true});
+   timer=setTimeout(()=>fail('player timeout'),45000);
+  }
+  launch();
  }catch(e){
   if(request!==playbackRequest||!dialog.open)return;
   stage.replaceChildren(el('p','作品載入失敗：'+(e.message||'請檢查網路連線')),btn('重新載入',()=>play(c,id,revision),true));
@@ -207,7 +226,7 @@ function verifyFinal(d){
 let adminView=0,adminBusy=false;
 async function showAdmin(c){
  const view=++adminView;
- $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.9');
+ $('app').replaceChildren();const p=panel('教師管理後台 · 交付版 V6.10');
  const test=el('a','獨立測試模式');test.href='./test.html';test.style.display='block';test.style.marginBottom='12px';p.append(test);
  for(const n of classes)p.append(btn(n+' 班',()=>{if(adminBusy)throw Error('作業進行中');return showAdmin(n)},n!==c));$('app').append(p);
  const d=await freshClass(c);if(view!==adminView)return;
